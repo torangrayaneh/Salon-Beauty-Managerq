@@ -24,10 +24,12 @@ function buildDayTimeline(items: Appointment[]): DaySegment[] {
   const booked=items.filter(a=>a.status!=="لغو").map(a=>({a,start:toMinutes(a.time),end:toMinutes(a.time)+Math.max(30,a.duration||60)})).filter(x=>x.end>opening&&x.start<closing).sort((a,b)=>a.start-b.start);
   const result:DaySegment[]=[]; let cursor=opening;
   for(const item of booked){
-    const start=Math.max(opening,item.start), end=Math.min(closing,item.end);
+    const end=Math.min(closing,item.end);
+    if(end<=cursor) continue;
+    const start=Math.max(opening,cursor,item.start);
     if(start>cursor) result.push({kind:"free",start:fromMinutes(cursor),end:fromMinutes(start)});
     result.push({kind:"busy",start:fromMinutes(start),end:fromMinutes(end),appointment:item.a});
-    cursor=Math.max(cursor,end);
+    cursor=end;
   }
   if(cursor<closing) result.push({kind:"free",start:fromMinutes(cursor),end:fromMinutes(closing)});
   return result;
@@ -293,7 +295,7 @@ export default function App() {
   }
 
   const today = localISO(new Date());
-  const todayAppointments = appointments.filter(a => a.date === today).sort((a,b)=>a.time.localeCompare(b.time));
+  const todayAppointments = appointments.filter(a => a.date === today && a.status !== "لغو").sort((a,b)=>a.time.localeCompare(b.time));
   const todayTimeline = buildDayTimeline(todayAppointments);
   const revenue = appointments.reduce((sum,a) => sum + (a.paid_total||0), 0);
   const debtors = appointments.filter(a => a.status!=="لغو" && (a.price||0)>(a.paid_total||0));
@@ -314,7 +316,7 @@ export default function App() {
 
   return <SafeAreaView style={s.safe}>
     <StatusBar barStyle="dark-content" backgroundColor={BG} />
-    <View style={s.header}><View><Text style={s.eyebrow}>SALON MANAGEMENT</Text><Text style={s.headerTitle}>برنامه نوبت‌دهی و مدیریت سالن</Text></View><TouchableOpacity style={s.avatar} onPress={() => setTab("settings")}><Image source={require("./assets/salon-icon.png")} style={s.headerLogo} resizeMode="contain" /></TouchableOpacity></View>
+    <View style={s.header}><Text style={s.headerTitle}>برنامه نوبت‌دهی و مدیریت سالن</Text><TouchableOpacity style={s.avatar} onPress={() => setTab("settings")} accessibilityLabel="تنظیمات سالن"><Image source={require("./assets/salon-icon.png")} style={s.headerLogo} resizeMode="contain" /></TouchableOpacity></View>
     <ScrollView contentContainerStyle={s.content}>
       {tab === "home" && <>
         <View style={[s.hero,s.heroCentered]}><Text style={s.heroSmall}>خوش آمدید</Text><Text style={s.heroTitle}>نوبت‌های امروز</Text><Text style={s.heroDate}>{liveNow.toLocaleDateString("fa-IR", { weekday:"long", year:"numeric", month:"long", day:"numeric" })}  •  {liveNow.toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit",second:"2-digit"})}</Text></View>
@@ -377,7 +379,6 @@ export default function App() {
               {!!appointmentCustomerQuery.trim() && !customerId && <View style={s.dropdownList}>{customers.filter(c=>c.name.toLocaleLowerCase().startsWith(appointmentCustomerQuery.trim().toLocaleLowerCase())).slice(0,6).map(c=><TouchableOpacity key={c.id} style={s.dropdownOption} onPress={()=>{setCustomerId(String(c.id));setAppointmentCustomerQuery(c.name);}}><Text style={s.dropdownOptionText}>{c.name}{c.phone ? " • "+c.phone : ""}</Text></TouchableOpacity>)}{!customers.some(c=>c.name.toLocaleLowerCase().startsWith(appointmentCustomerQuery.trim().toLocaleLowerCase())) && <TouchableOpacity style={s.dropdownAdd} onPress={()=>{setName(appointmentCustomerQuery.trim());setPhone("");setNote("");setReturnToAppointment(true);setModal("customer");}}><Text style={s.dropdownAddText}>＋ ثبت «{appointmentCustomerQuery.trim()}» به‌عنوان مشتری جدید</Text></TouchableOpacity>}</View>}
               {!!customerId && <Text style={s.dateHint}>مشتری انتخاب‌شده: {appointmentCustomerQuery}</Text>}
               <Text style={s.fieldLabel}>نوع خدمات</Text>
-              <Text style={s.fieldLabel}>نوع خدمات</Text>
               <TouchableOpacity style={s.dropdownButton} onPress={()=>setServiceDropdownOpen(v=>!v)}>
                 <Text style={s.dropdownValue}>{services.find(v=>String(v.id)===serviceId)?.title || "انتخاب نوع خدمات"}</Text>
                 <Text style={s.dropdownArrow}>{serviceDropdownOpen ? "⌃" : "⌄"}</Text>
@@ -423,8 +424,8 @@ function AppointmentCard({item,onSms,onPayment}:{item:Appointment;onSms:()=>void
 const s = StyleSheet.create({
   safe:{flex:1,backgroundColor:BG}, center:{flex:1,alignItems:"center",justifyContent:"center",backgroundColor:BG}, brand:{color:PURPLE,fontSize:18,fontWeight:"800"},
   lockScreen:{flex:1,backgroundColor:"#21152F",alignItems:"center",justifyContent:"center",padding:28},lockLogo:{width:156,height:156,borderRadius:30,borderWidth:1,borderColor:"#C9C7D1",marginBottom:18},lockTitle:{fontSize:25,fontWeight:"900",color:"#FFF",marginTop:12},lockProfileText:{fontSize:12,color:"#E4DCEB",marginTop:5,textAlign:"center"},lockSub:{fontSize:14,color:"#D3C5DE",marginTop:10,marginBottom:26},lockInput:{width:"100%",backgroundColor:"#382747",borderRadius:14,padding:16,color:"#FFF",textAlign:"right",fontSize:16},primaryWide:{width:"100%",backgroundColor:"#9B70C7",padding:16,borderRadius:14,alignItems:"center",marginTop:14},primaryText:{color:"#FFF",fontWeight:"800",fontSize:15},bioButton:{padding:15,marginTop:10},bioText:{color:"#E5D5F4",fontWeight:"700"},
-  header:{paddingHorizontal:20,paddingTop:14,paddingBottom:10,flexDirection:"row",alignItems:"center",justifyContent:"space-between"},headerLogo:{width:38,height:38,borderRadius:11},eyebrow:{fontSize:9,letterSpacing:2,color:MUTED,fontWeight:"800"},headerTitle:{fontSize:17,fontWeight:"900",color:INK,marginTop:3,flexShrink:1},avatar:{width:42,height:42,borderRadius:15,backgroundColor:"#E9DDF4",alignItems:"center",justifyContent:"center"},avatarText:{fontSize:22,color:PURPLE},
-  content:{padding:16,paddingBottom:28},profileCard:{backgroundColor:"#332344",borderRadius:19,padding:17,marginBottom:14,borderWidth:1,borderColor:"#C9C7D1"},profileTitle:{fontSize:18,fontWeight:"900",color:"#FFFFFF",textAlign:"right",marginBottom:7},profileLine:{fontSize:12,color:"#E4DCEB",textAlign:"right",lineHeight:22},profileHint:{fontSize:11,color:"#D0C5DA",textAlign:"right",lineHeight:20},saveProfileButton:{backgroundColor:PURPLE,padding:13,borderRadius:12,alignItems:"center",marginTop:6},hero:{backgroundColor:"#38264B",borderRadius:24,padding:22,marginBottom:14},heroSmall:{color:"#D7C4E9",fontSize:13},heroTitle:{color:"#FFF",fontSize:24,fontWeight:"900",marginTop:8},heroDate:{color:"#E1D3ED",fontSize:12,marginTop:8},stats:{flexDirection:"row",gap:9,marginBottom:22},stat:{flex:1,backgroundColor:"#FFF",borderRadius:17,paddingVertical:15,alignItems:"center",borderWidth:1,borderColor:"#EEE7F3"},statValue:{fontSize:22,fontWeight:"900",color:PURPLE},statLabel:{fontSize:11,color:MUTED,marginTop:4},
+  header:{paddingHorizontal:20,paddingTop:14,paddingBottom:10,minHeight:64,flexDirection:"row",alignItems:"center",justifyContent:"space-between"},headerLogo:{width:38,height:38,borderRadius:11},eyebrow:{fontSize:9,letterSpacing:2,color:MUTED,fontWeight:"800"},headerTitle:{fontSize:17,fontWeight:"900",color:INK,marginTop:3,flexShrink:1},avatar:{width:42,height:42,borderRadius:15,backgroundColor:"#E9DDF4",alignItems:"center",justifyContent:"center"},avatarText:{fontSize:22,color:PURPLE},
+  content:{padding:16,paddingBottom:28},profileCard:{backgroundColor:"#332344",borderRadius:19,padding:17,marginBottom:14,borderWidth:1,borderColor:"#C9C7D1"},profileTitle:{fontSize:18,fontWeight:"900",color:"#FFFFFF",textAlign:"right",marginBottom:7},profileLine:{fontSize:12,color:"#E4DCEB",textAlign:"right",lineHeight:22},profileHint:{fontSize:11,color:"#D0C5DA",textAlign:"right",lineHeight:20},saveProfileButton:{backgroundColor:PURPLE,padding:13,borderRadius:12,alignItems:"center",marginTop:6},hero:{backgroundColor:"#38264B",borderRadius:24,padding:22,marginBottom:14},heroSmall:{color:"#D7C4E9",fontSize:13,textAlign:"center"},heroTitle:{color:"#FFF",fontSize:24,fontWeight:"900",marginTop:8,textAlign:"center"},heroDate:{color:"#E1D3ED",fontSize:12,marginTop:8,textAlign:"center"},stats:{flexDirection:"row",gap:9,marginBottom:22},stat:{flex:1,backgroundColor:"#FFF",borderRadius:17,paddingVertical:15,alignItems:"center",borderWidth:1,borderColor:"#EEE7F3"},statValue:{fontSize:22,fontWeight:"900",color:PURPLE},statLabel:{fontSize:11,color:MUTED,marginTop:4},
   section:{marginBottom:22},sectionTitle:{fontSize:17,fontWeight:"900",color:INK,marginBottom:12,textAlign:"right"},quickGrid:{flexDirection:"row",flexWrap:"wrap",gap:10},quick:{width:"48%",backgroundColor:"#FFF",borderRadius:17,padding:16,borderWidth:1,borderColor:"#EEE7F3"},quickIcon:{fontSize:23,color:PURPLE},quickTitle:{fontSize:13,fontWeight:"800",color:INK,marginTop:8},
   muted:{fontSize:12,color:MUTED,lineHeight:21,textAlign:"right"},listCard:{backgroundColor:"#FFF",padding:15,borderRadius:16,marginTop:10,borderWidth:1,borderColor:"#EEE7F3"},cardTitle:{fontSize:15,fontWeight:"800",color:INK,textAlign:"right"},cardRow:{flexDirection:"row",justifyContent:"space-between",alignItems:"center"},timeTag:{backgroundColor:"#F0E7F7",color:PURPLE,paddingHorizontal:10,paddingVertical:5,borderRadius:9,fontWeight:"800"},addButton:{backgroundColor:"#EDE2F5",padding:13,borderRadius:13,alignItems:"center"},addText:{color:PURPLE,fontWeight:"900"},smsButton:{alignSelf:"flex-start",backgroundColor:"#F0E7F7",paddingHorizontal:13,paddingVertical:8,borderRadius:10,marginTop:10},smsText:{color:PURPLE,fontSize:12,fontWeight:"800"},empty:{padding:25,alignItems:"center",backgroundColor:"#FFF",borderRadius:15,marginTop:10},
   nav:{flexDirection:"row",backgroundColor:"#FFF",paddingTop:10,paddingBottom:7,borderTopWidth:1,borderColor:"#EEE7F3"},navItem:{flex:1,alignItems:"center"},navIcon:{fontSize:19,color:"#A89CB2"},navLabel:{fontSize:9,color:"#A89CB2",marginTop:3},navActive:{color:PURPLE,fontWeight:"900"},
