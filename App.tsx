@@ -1,0 +1,203 @@
+import React, { useEffect, useState } from "react";
+import {
+  Alert, KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView,
+  StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View
+} from "react-native";
+import * as SQLite from "expo-sqlite";
+import * as LocalAuthentication from "expo-local-authentication";
+import * as SecureStore from "expo-secure-store";
+import * as Crypto from "expo-crypto";
+import * as SMS from "expo-sms";
+import * as FileSystem from "expo-file-system/legacy";
+import * as Sharing from "expo-sharing";
+import CryptoJS from "crypto-js";
+
+type Customer = { id: number; name: string; phone: string; note: string };
+type Service = { id: number; title: string; price: number; duration: number };
+type Appointment = { id: number; customer_id: number; service_id: number; date: string; time: string; status: string; customer_name?: string; phone?: string; service_title?: string; price?: number };
+
+const db = SQLite.openDatabaseSync("salon-manager.db");
+const PURPLE = "#6B3FA0";
+const INK = "#271B35";
+const MUTED = "#82778D";
+const BG = "#F7F4FA";
+const money = (n: number) => new Intl.NumberFormat("fa-IR").format(n) + " تومان";
+
+export default function App() {
+  const [ready, setReady] = useState(false);
+  const [locked, setLocked] = useState(true);
+  const [hasPassword, setHasPassword] = useState(false);
+  const [password, setPassword] = useState("");
+  const [tab, setTab] = useState<"home"|"customers"|"appointments"|"services"|"reports"|"settings">("home");
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [services, setServices] = useState<Service[]>([]);
+  const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [modal, setModal] = useState<"customer"|"service"|"appointment"|null>(null);
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [note, setNote] = useState("");
+  const [serviceTitle, setServiceTitle] = useState("");
+  const [price, setPrice] = useState("");
+  const [duration, setDuration] = useState("60");
+  const [customerId, setCustomerId] = useState("");
+  const [serviceId, setServiceId] = useState("");
+  const [date, setDate] = useState(new Date().toISOString().slice(0,10));
+  const [time, setTime] = useState("10:00");
+
+  useEffect(() => {
+    (async () => {
+      db.execSync(`
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE IF NOT EXISTS customers (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT NOT NULL, note TEXT DEFAULT '');
+        CREATE TABLE IF NOT EXISTS services (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, price INTEGER NOT NULL, duration INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS appointments (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, service_id INTEGER NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, status TEXT DEFAULT 'ثبت‌شده');
+      `);
+      const saved = await SecureStore.getItemAsync("salon_password_hash");
+      setHasPassword(!!saved);
+      await refresh();
+      setReady(true);
+      if (!saved) setLocked(false);
+    })().catch(e => Alert.alert("خطا", String(e)));
+  }, []);
+
+  async function refresh() {
+    setCustomers(db.getAllSync<Customer>("SELECT * FROM customers ORDER BY name"));
+    setServices(db.getAllSync<Service>("SELECT * FROM services ORDER BY title"));
+    setAppointments(db.getAllSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, s.title service_title, s.price
+      FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id
+      ORDER BY a.date DESC, a.time DESC`));
+  }
+
+  async function unlock() {
+    const saved = await SecureStore.getItemAsync("salon_password_hash");
+    if (!saved) {
+      if (password.trim().length < 4) return Alert.alert("رمز نامعتبر", "رمز اصلی باید حداقل ۴ رقم یا نویسه باشد.");
+      const hash = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, password);
+      await SecureStore.setItemAsync("salon_password_hash", hash);
+      setHasPassword(true); setPassword(""); setLocked(false);
+      return;
+    }
+    const hash = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, password);
+    if (hash === saved) { setPassword(""); setLocked(false); }
+    else Alert.alert("خطا", "رمز واردشده صحیح نیست.");
+  }
+
+  async function biometric() {
+    const compatible = await LocalAuthentication.hasHardwareAsync();
+    const enrolled = await LocalAuthentication.isEnrolledAsync();
+    if (!compatible || !enrolled) return Alert.alert("اثر انگشت", "قابلیت اثر انگشت روی گوشی فعال نیست.");
+    const result = await LocalAuthentication.authenticateAsync({ promptMessage: "باز کردن مدیریت سالن", cancelLabel: "انصراف" });
+    if (result.success) setLocked(false);
+  }
+
+  function saveCustomer() {
+    if (!name.trim() || !phone.trim()) return Alert.alert("اطلاعات ناقص", "نام و شماره تلفن مشتری را وارد کنید.");
+    db.runSync("INSERT INTO customers (name,phone,note) VALUES (?,?,?)", name.trim(), phone.trim(), note.trim());
+    clearForm(); setModal(null); refresh();
+  }
+  function saveService() {
+    if (!serviceTitle.trim() || !price || Number(price) < 0) return Alert.alert("اطلاعات ناقص", "نام خدمت و مبلغ را وارد کنید.");
+    db.runSync("INSERT INTO services (title,price,duration) VALUES (?,?,?)", serviceTitle.trim(), Number(price), Math.max(1, Number(duration)||60));
+    clearForm(); setModal(null); refresh();
+  }
+  function saveAppointment() {
+    if (!customerId || !serviceId || !date.trim() || !time.trim()) return Alert.alert("اطلاعات ناقص", "مشتری، خدمت، تاریخ و ساعت را انتخاب/وارد کنید.");
+    db.runSync("INSERT INTO appointments (customer_id,service_id,date,time) VALUES (?,?,?,?)", Number(customerId), Number(serviceId), date.trim(), time.trim());
+    clearForm(); setModal(null); refresh();
+    Alert.alert("نوبت ثبت شد", "برای ارسال پیامک، نوبت را از فهرست باز کنید.");
+  }
+  function clearForm() {
+    setName(""); setPhone(""); setNote(""); setServiceTitle(""); setPrice(""); setDuration("60");
+    setCustomerId(""); setServiceId("");
+  }
+  async function sendReminder(a: Appointment) {
+    if (!a.phone) return;
+    const message = `مشتری گرامی ${a.customer_name}، نوبت شما در سالن در تاریخ ${a.date} ساعت ${a.time} برای خدمت ${a.service_title} ثبت شده است. منتظر دیدار شما هستیم.`;
+    const available = await SMS.isAvailableAsync();
+    if (!available) return Alert.alert("پیامک در دسترس نیست", "امکان ارسال پیامک روی این دستگاه فراهم نیست.");
+    const result = await SMS.sendSMSAsync([a.phone], message);
+    if (result.result === "sent") Alert.alert("پیامک", "پیامک ارسال شد.");
+  }
+  async function backup() {
+    try {
+      const pass = await SecureStore.getItemAsync("salon_password_hash");
+      if (!pass) return Alert.alert("پشتیبان‌گیری", "ابتدا رمز اصلی را تنظیم کنید.");
+      const payload = {
+        createdAt: new Date().toISOString(),
+        customers: db.getAllSync("SELECT * FROM customers"),
+        services: db.getAllSync("SELECT * FROM services"),
+        appointments: db.getAllSync("SELECT * FROM appointments")
+      };
+      const encrypted = CryptoJS.AES.encrypt(JSON.stringify(payload), pass).toString();
+      const uri = FileSystem.cacheDirectory + "salon-backup.enc";
+      await FileSystem.writeAsStringAsync(uri, encrypted);
+      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(uri, { mimeType: "application/octet-stream", dialogTitle: "پشتیبان رمزگذاری‌شده سالن" });
+      else Alert.alert("پشتیبان", "فایل پشتیبان ساخته شد: " + uri);
+    } catch (e) { Alert.alert("خطا در پشتیبان‌گیری", String(e)); }
+  }
+
+  const today = new Date().toISOString().slice(0,10);
+  const todayAppointments = appointments.filter(a => a.date === today);
+  const revenue = appointments.filter(a => a.status !== "لغو").reduce((sum,a) => sum + (a.price||0), 0);
+
+  if (!ready) return <SafeAreaView style={s.center}><Text style={s.brand}>در حال آماده‌سازی سالن...</Text></SafeAreaView>;
+  if (locked) return <SafeAreaView style={s.lockScreen}>
+    <StatusBar barStyle="light-content" />
+    <Text style={s.lockIcon}>✦</Text><Text style={s.lockTitle}>مدیریت سالن زیبایی</Text>
+    <Text style={s.lockSub}>{hasPassword ? "برای ورود رمز اصلی را وارد کنید" : "برای شروع، رمز اصلی بسازید"}</Text>
+    <TextInput style={s.lockInput} value={password} onChangeText={setPassword} placeholder="رمز اصلی" placeholderTextColor="#B9A9C9" secureTextEntry />
+    <TouchableOpacity style={s.primaryWide} onPress={unlock}><Text style={s.primaryText}>{hasPassword ? "ورود به برنامه" : "ثبت رمز و شروع"}</Text></TouchableOpacity>
+    {hasPassword && <TouchableOpacity style={s.bioButton} onPress={biometric}><Text style={s.bioText}>ورود با اثر انگشت</Text></TouchableOpacity>}
+  </SafeAreaView>;
+
+  return <SafeAreaView style={s.safe}>
+    <StatusBar barStyle="dark-content" backgroundColor={BG} />
+    <View style={s.header}><View><Text style={s.eyebrow}>SALON MANAGEMENT</Text><Text style={s.headerTitle}>مرکز مدیریت سالن</Text></View><TouchableOpacity style={s.avatar} onPress={() => setTab("settings")}><Text style={s.avatarText}>✦</Text></TouchableOpacity></View>
+    <ScrollView contentContainerStyle={s.content}>
+      {tab === "home" && <>
+        <View style={s.hero}><Text style={s.heroSmall}>خوش آمدید</Text><Text style={s.heroTitle}>امروز سالن شما</Text><Text style={s.heroDate}>{new Date().toLocaleDateString("fa-IR", { weekday:"long", year:"numeric", month:"long", day:"numeric" })}</Text></View>
+        <View style={s.stats}><Stat label="مشتریان" value={customers.length}/><Stat label="نوبت امروز" value={todayAppointments.length}/><Stat label="خدمات" value={services.length}/></View>
+        <Section title="دسترسی سریع"><View style={s.quickGrid}><Quick title="ثبت مشتری" icon="＋" onPress={() => setModal("customer")}/><Quick title="ثبت نوبت" icon="◷" onPress={() => setModal("appointment")}/><Quick title="تعریف خدمت" icon="✧" onPress={() => setModal("service")}/><Quick title="گزارش‌ها" icon="▤" onPress={() => setTab("reports")}/></View></Section>
+        <Section title="نوبت‌های امروز"><Text style={s.muted}>{todayAppointments.length ? "فهرست نوبت‌های امروز" : "هنوز نوبتی برای امروز ثبت نشده است."}</Text>{todayAppointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)}/>)}</Section>
+      </>}
+      {tab === "customers" && <Section title="مشتریان"><TouchableOpacity style={s.addButton} onPress={() => setModal("customer")}><Text style={s.addText}>＋ افزودن مشتری</Text></TouchableOpacity>{customers.map(c => <View style={s.listCard} key={c.id}><Text style={s.cardTitle}>{c.name}</Text><Text style={s.muted}>{c.phone}</Text>{!!c.note && <Text style={s.muted}>{c.note}</Text>}</View>)}{!customers.length && <Empty text="هنوز مشتری ثبت نشده است."/>}</Section>}
+      {tab === "services" && <Section title="خدمات سالن"><TouchableOpacity style={s.addButton} onPress={() => setModal("service")}><Text style={s.addText}>＋ افزودن خدمت</Text></TouchableOpacity>{services.map(v => <View style={s.listCard} key={v.id}><Text style={s.cardTitle}>{v.title}</Text><Text style={s.muted}>{money(v.price)}  •  {v.duration} دقیقه</Text></View>)}{!services.length && <Empty text="خدمتی ثبت نشده است."/>}</Section>}
+      {tab === "appointments" && <Section title="مدیریت نوبت‌ها"><TouchableOpacity style={s.addButton} onPress={() => setModal("appointment")}><Text style={s.addText}>＋ ثبت نوبت جدید</Text></TouchableOpacity>{appointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)}/>)}{!appointments.length && <Empty text="هنوز نوبتی ثبت نشده است."/>}</Section>}
+      {tab === "reports" && <Section title="گزارش‌های سالن"><View style={s.reportCard}><Text style={s.muted}>تعداد کل مشتریان</Text><Text style={s.reportValue}>{customers.length}</Text></View><View style={s.reportCard}><Text style={s.muted}>تعداد کل نوبت‌ها</Text><Text style={s.reportValue}>{appointments.length}</Text></View><View style={s.reportCard}><Text style={s.muted}>جمع مبلغ خدمات ثبت‌شده</Text><Text style={s.reportValue}>{money(revenue)}</Text></View><Text style={s.hint}>این گزارش بر اساس نوبت‌های ثبت‌شده محاسبه می‌شود و پرداخت واقعی را ثبت نمی‌کند.</Text></Section>}
+      {tab === "settings" && <Section title="تنظیمات و امنیت"><View style={s.listCard}><Text style={s.cardTitle}>ذخیره‌سازی آفلاین</Text><Text style={s.muted}>اطلاعات مشتریان، خدمات و نوبت‌ها روی همین گوشی نگهداری می‌شود.</Text></View><TouchableOpacity style={s.listCard} onPress={backup}><Text style={s.cardTitle}>پشتیبان‌گیری رمزگذاری‌شده</Text><Text style={s.muted}>ساخت فایل رمزگذاری‌شده با کلید مشتق‌شده از رمز اصلی و اشتراک‌گذاری آن</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={() => { setLocked(true); setTab("home"); }}><Text style={s.cardTitle}>قفل کردن برنامه</Text><Text style={s.muted}>برای خروج امن از محیط مدیریت</Text></TouchableOpacity><Text style={s.hint}>بازیابی فایل پشتیبان در نسخه بعدی تکمیل می‌شود.</Text></Section>}
+    </ScrollView>
+    <View style={s.nav}>{(["home","customers","appointments","services","reports","settings"] as const).map((t,i) => <TouchableOpacity key={t} style={s.navItem} onPress={() => setTab(t)}><Text style={[s.navIcon, tab===t && s.navActive]}>{["⌂","♙","◷","✧","▤","⚙"][i]}</Text><Text style={[s.navLabel, tab===t && s.navActive]}>{["خانه","مشتری","نوبت","خدمات","گزارش","تنظیمات"][i]}</Text></TouchableOpacity>)}</View>
+
+    <Modal visible={!!modal} transparent animationType="slide" onRequestClose={() => setModal(null)}>
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={s.modalShade}>
+        <View style={s.modalBox}><Text style={s.modalTitle}>{modal==="customer" ? "ثبت مشتری جدید" : modal==="service" ? "تعریف خدمت جدید" : "ثبت نوبت جدید"}</Text>
+          <ScrollView keyboardShouldPersistTaps="handled">
+            {modal==="customer" && <><Field label="نام مشتری" value={name} onChange={setName} placeholder="نام و نام خانوادگی"/><Field label="شماره موبایل" value={phone} onChange={setPhone} placeholder="09xxxxxxxxx" keyboard="phone-pad"/><Field label="یادداشت (اختیاری)" value={note} onChange={setNote} placeholder="توضیحات"/></>}
+            {modal==="service" && <><Field label="نام خدمت" value={serviceTitle} onChange={setServiceTitle} placeholder="مثلاً کوتاهی مو"/><Field label="مبلغ (تومان)" value={price} onChange={setPrice} placeholder="مثلاً ۳۵۰۰۰۰" keyboard="numeric"/><Field label="مدت زمان (دقیقه)" value={duration} onChange={setDuration} placeholder="۶۰" keyboard="numeric"/></>}
+            {modal==="appointment" && <><Text style={s.fieldLabel}>انتخاب مشتری</Text><View style={s.chips}>{customers.map(c => <TouchableOpacity key={c.id} style={[s.chip, customerId===String(c.id)&&s.chipOn]} onPress={() => setCustomerId(String(c.id))}><Text style={s.chipText}>{c.name}</Text></TouchableOpacity>)}</View><Text style={s.fieldLabel}>انتخاب خدمت</Text><View style={s.chips}>{services.map(v => <TouchableOpacity key={v.id} style={[s.chip, serviceId===String(v.id)&&s.chipOn]} onPress={() => setServiceId(String(v.id))}><Text style={s.chipText}>{v.title}</Text></TouchableOpacity>)}</View><Field label="تاریخ (میلادی: YYYY-MM-DD)" value={date} onChange={setDate} placeholder="2026-12-11"/><Field label="ساعت" value={time} onChange={setTime} placeholder="10:30"/></>}
+          </ScrollView>
+          <View style={s.modalActions}><TouchableOpacity style={s.cancelButton} onPress={() => setModal(null)}><Text style={s.cancelText}>انصراف</Text></TouchableOpacity><TouchableOpacity style={s.saveButton} onPress={modal==="customer" ? saveCustomer : modal==="service" ? saveService : saveAppointment}><Text style={s.primaryText}>ذخیره</Text></TouchableOpacity></View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  </SafeAreaView>;
+}
+
+function Stat({label,value}:{label:string;value:number}) { return <View style={s.stat}><Text style={s.statValue}>{value.toLocaleString("fa-IR")}</Text><Text style={s.statLabel}>{label}</Text></View>; }
+function Section({title,children}:{title:string;children:React.ReactNode}) { return <View style={s.section}><Text style={s.sectionTitle}>{title}</Text>{children}</View>; }
+function Quick({title,icon,onPress}:{title:string;icon:string;onPress:()=>void}) { return <TouchableOpacity style={s.quick} onPress={onPress}><Text style={s.quickIcon}>{icon}</Text><Text style={s.quickTitle}>{title}</Text></TouchableOpacity>; }
+function Empty({text}:{text:string}) { return <View style={s.empty}><Text style={s.muted}>{text}</Text></View>; }
+function Field({label,value,onChange,placeholder,keyboard}:{label:string;value:string;onChange:(v:string)=>void;placeholder:string;keyboard?:"numeric"|"phone-pad"}) { return <View style={s.field}><Text style={s.fieldLabel}>{label}</Text><TextInput style={s.input} value={value} onChangeText={onChange} placeholder={placeholder} keyboardType={keyboard||"default"} placeholderTextColor="#A79BAF"/></View>; }
+function AppointmentCard({item,onSms}:{item:Appointment;onSms:()=>void}) { return <View style={s.listCard}><View style={s.cardRow}><Text style={s.cardTitle}>{item.customer_name}</Text><Text style={s.timeTag}>{item.time}</Text></View><Text style={s.muted}>{item.service_title}  •  {item.date}</Text><Text style={s.muted}>{money(item.price||0)}  •  {item.phone}</Text><TouchableOpacity style={s.smsButton} onPress={onSms}><Text style={s.smsText}>ارسال پیامک یادآوری</Text></TouchableOpacity></View>; }
+
+const s = StyleSheet.create({
+  safe:{flex:1,backgroundColor:BG}, center:{flex:1,alignItems:"center",justifyContent:"center",backgroundColor:BG}, brand:{color:PURPLE,fontSize:18,fontWeight:"800"},
+  lockScreen:{flex:1,backgroundColor:"#21152F",alignItems:"center",justifyContent:"center",padding:28},lockIcon:{fontSize:54,color:"#D9C3F0"},lockTitle:{fontSize:25,fontWeight:"900",color:"#FFF",marginTop:12},lockSub:{fontSize:14,color:"#D3C5DE",marginTop:10,marginBottom:26},lockInput:{width:"100%",backgroundColor:"#382747",borderRadius:14,padding:16,color:"#FFF",textAlign:"right",fontSize:16},primaryWide:{width:"100%",backgroundColor:"#9B70C7",padding:16,borderRadius:14,alignItems:"center",marginTop:14},primaryText:{color:"#FFF",fontWeight:"800",fontSize:15},bioButton:{padding:15,marginTop:10},bioText:{color:"#E5D5F4",fontWeight:"700"},
+  header:{paddingHorizontal:20,paddingTop:14,paddingBottom:10,flexDirection:"row",alignItems:"center",justifyContent:"space-between"},eyebrow:{fontSize:9,letterSpacing:2,color:MUTED,fontWeight:"800"},headerTitle:{fontSize:22,fontWeight:"900",color:INK,marginTop:3},avatar:{width:42,height:42,borderRadius:15,backgroundColor:"#E9DDF4",alignItems:"center",justifyContent:"center"},avatarText:{fontSize:22,color:PURPLE},
+  content:{padding:16,paddingBottom:28},hero:{backgroundColor:"#38264B",borderRadius:24,padding:22,marginBottom:14},heroSmall:{color:"#D7C4E9",fontSize:13},heroTitle:{color:"#FFF",fontSize:24,fontWeight:"900",marginTop:8},heroDate:{color:"#E1D3ED",fontSize:12,marginTop:8},stats:{flexDirection:"row",gap:9,marginBottom:22},stat:{flex:1,backgroundColor:"#FFF",borderRadius:17,paddingVertical:15,alignItems:"center",borderWidth:1,borderColor:"#EEE7F3"},statValue:{fontSize:22,fontWeight:"900",color:PURPLE},statLabel:{fontSize:11,color:MUTED,marginTop:4},
+  section:{marginBottom:22},sectionTitle:{fontSize:17,fontWeight:"900",color:INK,marginBottom:12,textAlign:"right"},quickGrid:{flexDirection:"row",flexWrap:"wrap",gap:10},quick:{width:"48%",backgroundColor:"#FFF",borderRadius:17,padding:16,borderWidth:1,borderColor:"#EEE7F3"},quickIcon:{fontSize:23,color:PURPLE},quickTitle:{fontSize:13,fontWeight:"800",color:INK,marginTop:8},
+  muted:{fontSize:12,color:MUTED,lineHeight:21,textAlign:"right"},listCard:{backgroundColor:"#FFF",padding:15,borderRadius:16,marginTop:10,borderWidth:1,borderColor:"#EEE7F3"},cardTitle:{fontSize:15,fontWeight:"800",color:INK,textAlign:"right"},cardRow:{flexDirection:"row",justifyContent:"space-between",alignItems:"center"},timeTag:{backgroundColor:"#F0E7F7",color:PURPLE,paddingHorizontal:10,paddingVertical:5,borderRadius:9,fontWeight:"800"},addButton:{backgroundColor:"#EDE2F5",padding:13,borderRadius:13,alignItems:"center"},addText:{color:PURPLE,fontWeight:"900"},smsButton:{alignSelf:"flex-start",backgroundColor:"#F0E7F7",paddingHorizontal:13,paddingVertical:8,borderRadius:10,marginTop:10},smsText:{color:PURPLE,fontSize:12,fontWeight:"800"},empty:{padding:25,alignItems:"center",backgroundColor:"#FFF",borderRadius:15,marginTop:10},
+  nav:{flexDirection:"row",backgroundColor:"#FFF",paddingTop:10,paddingBottom:7,borderTopWidth:1,borderColor:"#EEE7F3"},navItem:{flex:1,alignItems:"center"},navIcon:{fontSize:19,color:"#A89CB2"},navLabel:{fontSize:9,color:"#A89CB2",marginTop:3},navActive:{color:PURPLE,fontWeight:"900"},
+  reportCard:{backgroundColor:"#FFF",borderRadius:16,padding:17,marginBottom:10},reportValue:{fontSize:22,color:PURPLE,fontWeight:"900",textAlign:"right",marginTop:5},hint:{fontSize:11,color:MUTED,lineHeight:19,textAlign:"right",marginTop:8},
+  modalShade:{flex:1,backgroundColor:"rgba(25,15,35,0.55)",justifyContent:"flex-end"},modalBox:{backgroundColor:BG,borderTopLeftRadius:25,borderTopRightRadius:25,padding:20,maxHeight:"88%"},modalTitle:{fontSize:19,fontWeight:"900",color:INK,textAlign:"right",marginBottom:16},field:{marginBottom:12},fieldLabel:{fontSize:12,fontWeight:"800",color:INK,textAlign:"right",marginBottom:6},input:{backgroundColor:"#FFF",borderRadius:12,padding:13,textAlign:"right",color:INK,borderWidth:1,borderColor:"#E8DFEE"},modalActions:{flexDirection:"row",gap:10,marginTop:14},cancelButton:{flex:1,padding:14,alignItems:"center",borderRadius:12,backgroundColor:"#EAE4EF"},cancelText:{color:INK,fontWeight:"800"},saveButton:{flex:1,padding:14,alignItems:"center",borderRadius:12,backgroundColor:PURPLE},chips:{flexDirection:"row",flexWrap:"wrap",gap:7,marginBottom:12},chip:{backgroundColor:"#FFF",padding:9,borderRadius:10,borderWidth:1,borderColor:"#E6DDEC"},chipOn:{backgroundColor:"#E9DDF4",borderColor:PURPLE},chipText:{fontSize:12,color:INK}
+});
