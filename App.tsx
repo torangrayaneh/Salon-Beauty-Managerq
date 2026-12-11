@@ -35,9 +35,9 @@ const weekdayFa = (iso: string) => {
   const [y,m,d]=iso.split("-").map(Number);
   return new Date(y,m-1,d).toLocaleDateString("fa-IR",{weekday:"long"});
 };
-const weekFromSaturday = (base: Date) => {
+const weekFromSaturday = (base: Date, offset = 0) => {
   const start=new Date(base.getFullYear(),base.getMonth(),base.getDate());
-  start.setDate(start.getDate()-((start.getDay()+1)%7));
+  start.setDate(start.getDate()-((start.getDay()+1)%7)+offset*7);
   return Array.from({length:7},(_,i)=>{const d=new Date(start);d.setDate(start.getDate()+i);return localISO(d);});
 };
 
@@ -61,7 +61,8 @@ export default function App() {
   const [serviceId, setServiceId] = useState("");
   const [date, setDate] = useState(localISO(new Date()));
   const [time, setTime] = useState("10:00");
-  const weekDates = useMemo(() => weekFromSaturday(new Date()), []);
+  const [weekOffset, setWeekOffset] = useState(0);
+  const weekDates = useMemo(() => weekFromSaturday(new Date(),weekOffset), [weekOffset]);
   const timeSlots = useMemo(() => Array.from({length:25},(_,i)=>{const n=540+i*30;return String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");}).filter(t=>t<="21:00"), []);
 
   useEffect(() => {
@@ -232,7 +233,7 @@ export default function App() {
               <View style={s.chips}>{customers.map(c => <TouchableOpacity key={c.id} style={[s.chip,customerId===String(c.id)&&s.chipOn]} onPress={()=>setCustomerId(String(c.id))}><Text style={s.chipText}>{c.name}</Text></TouchableOpacity>)}</View>
               <Text style={s.fieldLabel}>انتخاب خدمت</Text>
               <View style={s.chips}>{services.map(v => <TouchableOpacity key={v.id} style={[s.chip,serviceId===String(v.id)&&s.chipOn]} onPress={()=>setServiceId(String(v.id))}><Text style={s.chipText}>{v.title}</Text></TouchableOpacity>)}</View>
-              <Text style={s.fieldLabel}>انتخاب روز و تاریخ شمسی</Text>
+              <View style={s.weekHeading}><Text style={s.fieldLabel}>انتخاب روز و تاریخ شمسی</Text><View style={s.weekNav}><TouchableOpacity style={s.weekArrow} onPress={()=>{setWeekOffset(v=>v-1);setTime("");}}><Text style={s.weekArrowText}>›</Text></TouchableOpacity><TouchableOpacity style={s.weekArrow} onPress={()=>{setWeekOffset(v=>v+1);setTime("");}}><Text style={s.weekArrowText}>‹</Text></TouchableOpacity></View></View>
               <Text style={s.selectedDate}>{weekdayFa(date)}، {jalaliDate(date)}</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.weekStrip}>
                 {weekDates.map(day=><TouchableOpacity key={day} style={[s.dayCell,date===day&&s.dayCellOn]} onPress={()=>{setDate(day);setTime("");}}>
@@ -275,5 +276,5 @@ const s = StyleSheet.create({
   nav:{flexDirection:"row",backgroundColor:"#FFF",paddingTop:10,paddingBottom:7,borderTopWidth:1,borderColor:"#EEE7F3"},navItem:{flex:1,alignItems:"center"},navIcon:{fontSize:19,color:"#A89CB2"},navLabel:{fontSize:9,color:"#A89CB2",marginTop:3},navActive:{color:PURPLE,fontWeight:"900"},
   reportCard:{backgroundColor:"#FFF",borderRadius:16,padding:17,marginBottom:10},reportValue:{fontSize:22,color:PURPLE,fontWeight:"900",textAlign:"right",marginTop:5},hint:{fontSize:11,color:MUTED,lineHeight:19,textAlign:"right",marginTop:8},
   modalShade:{flex:1,backgroundColor:"rgba(25,15,35,0.55)",justifyContent:"flex-end"},modalBox:{backgroundColor:BG,borderTopLeftRadius:25,borderTopRightRadius:25,padding:20,maxHeight:"92%"},modalTitle:{fontSize:19,fontWeight:"900",color:INK,textAlign:"right",marginBottom:16},field:{marginBottom:12},fieldLabel:{fontSize:12,fontWeight:"800",color:INK,textAlign:"right",marginBottom:6},input:{backgroundColor:"#FFF",borderRadius:12,padding:13,textAlign:"right",color:INK,borderWidth:1,borderColor:"#E8DFEE"},modalActions:{flexDirection:"row",gap:10,marginTop:14},cancelButton:{flex:1,padding:14,alignItems:"center",borderRadius:12,backgroundColor:"#EAE4EF"},cancelText:{color:INK,fontWeight:"800"},saveButton:{flex:1,padding:14,alignItems:"center",borderRadius:12,backgroundColor:PURPLE},chips:{flexDirection:"row",flexWrap:"wrap",gap:7,marginBottom:12},chip:{backgroundColor:"#FFF",padding:9,borderRadius:10,borderWidth:1,borderColor:"#E6DDEC"},chipOn:{backgroundColor:"#E9DDF4",borderColor:PURPLE},chipText:{fontSize:12,color:INK},
-  selectedDate:{textAlign:"right",fontSize:13,fontWeight:"900",color:PURPLE,marginBottom:9},weekStrip:{gap:8,paddingBottom:12},dayCell:{width:76,minHeight:82,backgroundColor:"#FFF",borderRadius:14,borderWidth:1,borderColor:"#E8DFEE",alignItems:"center",justifyContent:"center",padding:8},dayCellOn:{backgroundColor:PURPLE,borderColor:PURPLE},dayName:{fontSize:11,color:MUTED,fontWeight:"800"},dayNumber:{fontSize:20,color:INK,fontWeight:"900",marginTop:3},dayMonth:{fontSize:10,color:MUTED,marginTop:2},dayTextOn:{color:"#FFF"},timeGrid:{flexDirection:"row",flexWrap:"wrap",gap:8,marginTop:5},timeCell:{width:"22%",minWidth:65,backgroundColor:"#FFF",borderRadius:11,borderWidth:1,borderColor:"#E8DFEE",paddingVertical:11,alignItems:"center"},timeCellOn:{backgroundColor:"#E9DDF4",borderColor:PURPLE,borderWidth:2},timeCellBusy:{backgroundColor:"#EEEAF0",borderColor:"#E5E0E8"},timeText:{fontSize:13,color:INK,fontWeight:"700"},timeTextOn:{color:PURPLE,fontWeight:"900"},timeTextBusy:{color:"#B6AEBB",textDecorationLine:"line-through"},dateHint:{fontSize:11,color:MUTED,textAlign:"right",marginTop:12}
+  weekHeading:{flexDirection:"row",alignItems:"center",justifyContent:"space-between"},weekNav:{flexDirection:"row",gap:6},weekArrow:{width:34,height:34,borderRadius:10,backgroundColor:"#E9DDF4",alignItems:"center",justifyContent:"center"},weekArrowText:{fontSize:22,color:PURPLE,fontWeight:"900"},selectedDate:{textAlign:"right",fontSize:13,fontWeight:"900",color:PURPLE,marginBottom:9},weekStrip:{gap:8,paddingBottom:12},dayCell:{width:76,minHeight:82,backgroundColor:"#FFF",borderRadius:14,borderWidth:1,borderColor:"#E8DFEE",alignItems:"center",justifyContent:"center",padding:8},dayCellOn:{backgroundColor:PURPLE,borderColor:PURPLE},dayName:{fontSize:11,color:MUTED,fontWeight:"800"},dayNumber:{fontSize:20,color:INK,fontWeight:"900",marginTop:3},dayMonth:{fontSize:10,color:MUTED,marginTop:2},dayTextOn:{color:"#FFF"},timeGrid:{flexDirection:"row",flexWrap:"wrap",gap:8,marginTop:5},timeCell:{width:"22%",minWidth:65,backgroundColor:"#FFF",borderRadius:11,borderWidth:1,borderColor:"#E8DFEE",paddingVertical:11,alignItems:"center"},timeCellOn:{backgroundColor:"#E9DDF4",borderColor:PURPLE,borderWidth:2},timeCellBusy:{backgroundColor:"#EEEAF0",borderColor:"#E5E0E8"},timeText:{fontSize:13,color:INK,fontWeight:"700"},timeTextOn:{color:PURPLE,fontWeight:"900"},timeTextBusy:{color:"#B6AEBB",textDecorationLine:"line-through"},dateHint:{fontSize:11,color:MUTED,textAlign:"right",marginTop:12}
 });
