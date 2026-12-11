@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert, Image, KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView,
+  Alert, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, SafeAreaView, ScrollView,
   StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View
 } from "react-native";
 import * as SQLite from "expo-sqlite";
+import * as Application from "expo-application";
+import nacl from "tweetnacl";
 import * as LocalAuthentication from "expo-local-authentication";
 import * as SecureStore from "expo-secure-store";
 import * as Crypto from "expo-crypto";
@@ -41,6 +43,22 @@ const INK = "#271B35";
 const MUTED = "#82778D";
 const DEFAULT_SERVICE_NAMES = ["کوتاهی مو","رنگ و مش","هایلایت","کراتین و احیا","براشینگ و شینیون","میکاپ","اصلاح و ابرو","کاشت و ترمیم ناخن","مانیکور و پدیکور","پاکسازی پوست","سایر خدمات"];
 const BG = "#F7F4FA";
+const LICENSE_PUBLIC_KEY = "nUBJKOxHxuZJrHjlGvy/tt3UmcrA+A3NHSRzUmTg478=";
+const TRIAL_LENGTH_MS = 10 * 24 * 60 * 60 * 1000;
+function verifySalonLicense(code: string, deviceId: string, phone: string) {
+  try {
+    const parts=code.trim().split(".");
+    if(parts.length!==3 || parts[0]!=="SALON1") return false;
+    const payloadB64=parts[1].replace(/-/g,"+").replace(/_/g,"/");
+    const payload=JSON.parse(CryptoJS.enc.Utf8.stringify(CryptoJS.enc.Base64.parse(payloadB64)));
+    const bytes=(word: CryptoJS.lib.WordArray) => { const out=new Uint8Array(word.sigBytes); for(let i=0;i<word.sigBytes;i++) out[i]=(word.words[i>>>2] >>> (24-(i%4)*8)) & 255; return out; };
+    const message=new Uint8Array(parts[1].split("").map(ch=>ch.charCodeAt(0)));
+    const signature=bytes(CryptoJS.enc.Base64.parse(parts[2]));
+    const publicKey=bytes(CryptoJS.enc.Base64.parse(LICENSE_PUBLIC_KEY));
+    const normalized=(v:string)=>v.replace(/[^0-9]/g,"");
+    return nacl.sign.detached.verify(message,signature,publicKey) && payload.deviceId===deviceId && normalized(payload.phone)===normalized(phone) && !!payload.owner;
+  } catch { return false; }
+}
 const parseAmount = (value: string) => {
   const normalized=value.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/,/g,"").trim();
   const parsed=Number(normalized); return Number.isFinite(parsed)?parsed:0;
@@ -71,6 +89,14 @@ const weekFromSaturday = (base: Date, offset = 0) => {
 
 export default function App() {
   const [ready, setReady] = useState(false);
+  const [trialStartedAt, setTrialStartedAt] = useState(0);
+  const [deviceId, setDeviceId] = useState("");
+  const [activated, setActivated] = useState(false);
+  const [activationCode, setActivationCode] = useState("");
+  const [activationPhone, setActivationPhone] = useState("");
+  const [trialClockInvalid, setTrialClockInvalid] = useState(false);
+  const tabHistory = useRef<Array<"home"|"customers"|"appointments"|"services"|"reports"|"settings"|"about">>([]);
+  const lastTab = useRef<"home"|"customers"|"appointments"|"services"|"reports"|"settings"|"about">("home");
   const [locked, setLocked] = useState(true);
   const [salonName, setSalonName] = useState("");
   const [managerName, setManagerName] = useState("");
@@ -124,18 +150,34 @@ export default function App() {
       if (!serviceCount?.count) {
         DEFAULT_SERVICE_NAMES.forEach(title => db.runSync("INSERT INTO services (title,price,duration) VALUES (?,?,?)", title, 0, 60));
       }
-      const [saved, savedSalonName, savedManagerName, savedSalonPhone, savedSalonAddress] = await Promise.all([
+      const [saved, savedSalonName, savedManagerName, savedSalonPhone, savedSalonAddress, savedTrialStart, savedDevice, savedLicense, savedLastSeen] = await Promise.all([
         SecureStore.getItemAsync("salon_password_hash"),
         SecureStore.getItemAsync("salon_profile_name"),
         SecureStore.getItemAsync("salon_profile_manager"),
         SecureStore.getItemAsync("salon_profile_phone"),
-        SecureStore.getItemAsync("salon_profile_address")
+        SecureStore.getItemAsync("salon_profile_address"),
+        SecureStore.getItemAsync("salon_trial_started_at"),
+        SecureStore.getItemAsync("salon_device_id"),
+        SecureStore.getItemAsync("salon_activation_license"),
+        SecureStore.getItemAsync("salon_trial_last_seen")
       ]);
       setHasPassword(!!saved);
       setSalonName(savedSalonName || "");
       setManagerName(savedManagerName || "");
       setSalonPhone(savedSalonPhone || "");
       setSalonAddress(savedSalonAddress || "");
+      setActivationPhone(savedSalonPhone || "");
+      const stableDeviceId=savedDevice || Application.androidId || await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, String(Date.now())+"-"+String(Math.random())+"-"+Platform.OS);
+      if(!savedDevice) await SecureStore.setItemAsync("salon_device_id",stableDeviceId);
+      setDeviceId(stableDeviceId);
+      const now=Date.now();
+      const start=Number(savedTrialStart)||now;
+      if(!savedTrialStart) await SecureStore.setItemAsync("salon_trial_started_at",String(start));
+      setTrialStartedAt(start);
+      const lastSeen=Number(savedLastSeen)||now;
+      if(now+5*60*1000<lastSeen) setTrialClockInvalid(true);
+      await SecureStore.setItemAsync("salon_trial_last_seen",String(Math.max(now,lastSeen)));
+      if(savedLicense && verifySalonLicense(savedLicense,stableDeviceId,savedSalonPhone||"")) setActivated(true);
       await refresh();
       setReady(true);
       if (saved) await biometric();
@@ -352,12 +394,30 @@ export default function App() {
   }
 
   const today = localISO(new Date());
+  const trialExpired = trialClockInvalid || (trialStartedAt>0 && Date.now()-trialStartedAt>=TRIAL_LENGTH_MS);
   const todayAppointments = appointments.filter(a => a.date === today && a.status !== "لغو").sort((a,b)=>a.time.localeCompare(b.time));
   const todayTimeline = buildDayTimeline(todayAppointments);
   const revenue = appointments.reduce((sum,a) => sum + (a.paid_total||0), 0);
   const debtors = appointments.filter(a => a.status!=="لغو" && (a.price||0)>(a.paid_total||0));
 
   if (!ready) return <SafeAreaView style={s.center}><Text style={s.brand}>در حال آماده‌سازی سالن...</Text></SafeAreaView>;
+  if (trialExpired && !activated) return <SafeAreaView style={s.lockScreen}>
+    <StatusBar barStyle="light-content" />
+    <Image source={require("./assets/salon-icon.png")} style={s.lockLogo} resizeMode="contain" />
+    <Text style={s.lockTitle}>فعال‌سازی مدیریت سالن</Text>
+    <Text style={s.lockSub}>مهلت ۱۰ روزه استفاده رایگان به پایان رسیده است. برای ادامه، کد اختصاصی این گوشی را وارد کنید.</Text>
+    <TextInput style={s.lockInput} value={activationPhone} onChangeText={setActivationPhone} placeholder="شماره تلفن مدیر" placeholderTextColor="#B9A9C9" keyboardType="phone-pad" />
+    <TextInput style={[s.lockInput,{marginTop:12}]} value={activationCode} onChangeText={setActivationCode} placeholder="کد فعال‌سازی" placeholderTextColor="#B9A9C9" autoCapitalize="characters" />
+    <TouchableOpacity style={s.primaryWide} onPress={async()=>{
+      const normalized=activationPhone.replace(/[^0-9]/g,"");
+      if(normalized.length<10) return Alert.alert("شماره نامعتبر","شماره تلفن مدیر را کامل وارد کنید.");
+      if(!verifySalonLicense(activationCode,deviceId,activationPhone)) return Alert.alert("کد نامعتبر","این کد برای شناسه این گوشی و شماره مدیر صادر نشده است.");
+      await Promise.all([SecureStore.setItemAsync("salon_activation_license",activationCode.trim()),SecureStore.setItemAsync("salon_profile_phone",activationPhone.trim())]);
+      setSalonPhone(activationPhone.trim());setActivated(true);Alert.alert("فعال‌سازی موفق","برنامه برای این گوشی و مدیر فعال شد.");
+    }}><Text style={s.primaryText}>فعال‌سازی برنامه</Text></TouchableOpacity>
+    <Text style={s.lockProfileText}>شناسه دستگاه: {deviceId.slice(0,16)}</Text>
+    <Text style={s.lockProfileText}>برای دریافت کد اختصاصی، شناسه دستگاه و شماره مدیر را به صادرکننده لایسنس بدهید.</Text>
+  </SafeAreaView>;
   if (locked) return <SafeAreaView style={s.lockScreen}>
     <StatusBar barStyle="light-content" />
     <Image source={require("./assets/salon-icon.png")} style={s.lockLogo} resizeMode="contain" />
@@ -371,12 +431,15 @@ export default function App() {
     {hasPassword && <TouchableOpacity style={s.bioButton} onPress={biometric}><Text style={s.bioText}>ورود با اثر انگشت</Text></TouchableOpacity>}
   </SafeAreaView>;
 
-  return <SafeAreaView style={s.safe}>
+  const backToPreviousTab=()=>{const previous=tabHistory.current.pop();if(previous){lastTab.current=previous;setTab(previous);}else if(tab!=="home"){lastTab.current="home";setTab("home");}};
+  const swipeResponder=useMemo(()=>PanResponder.create({onMoveShouldSetPanResponder:(_,g)=>g.dx>55&&Math.abs(g.dx)>Math.abs(g.dy)*1.35,onPanResponderRelease:(_,g)=>{if(g.dx>75) backToPreviousTab();}}),[tab]);
+  return <SafeAreaView style={s.safe} {...swipeResponder.panHandlers}>
     <StatusBar barStyle="dark-content" backgroundColor={BG} />
+    {tab!==lastTab.current && (()=>{tabHistory.current.push(lastTab.current);lastTab.current=tab;return null;})()}
     <View style={s.header}><View style={{flex:1}}/><TouchableOpacity style={s.avatar} onPress={() => setTab("settings")} accessibilityLabel="تنظیمات سالن"><Image source={require("./assets/salon-icon.png")} style={s.headerLogo} resizeMode="contain" /></TouchableOpacity></View>
     <ScrollView contentContainerStyle={s.content}>
       {tab === "home" && <>
-        <View style={[s.hero,s.heroCentered]}><Text style={s.heroSmall}>برنامه نوبت‌دهی و مدیریت سالن</Text><Text style={s.heroTitle}>نوبت‌های امروز</Text><Text style={s.heroDate}>{liveNow.toLocaleDateString("fa-IR", { weekday:"long", year:"numeric", month:"long", day:"numeric" })}  •  {liveNow.toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit",second:"2-digit"})}</Text></View>
+        <View style={[s.hero,s.heroCentered]}><Text style={s.heroSmall}>برنامه نوبت‌دهی و مدیریت سالن</Text><Text style={s.heroTitle}>نوبت‌های امروز</Text><Text style={s.heroDate}>{liveNow.toLocaleDateString("en-GB", { weekday:"long", year:"numeric", month:"long", day:"numeric" })}  •  {liveNow.toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit",second:"2-digit"})}</Text><Text style={s.heroJalaliDate}>{liveNow.toLocaleDateString("fa-IR-u-ca-persian", { weekday:"long", year:"numeric", month:"long", day:"numeric" })}</Text></View>
         <View style={s.profileCard}>
           <Text style={s.profileTitle}>{salonName || "نام سالن ثبت نشده است"}</Text>
           {!!managerName && <Text style={s.profileLine}>مدیریت: {managerName}</Text>}
@@ -482,7 +545,7 @@ const s = StyleSheet.create({
   safe:{flex:1,backgroundColor:BG}, center:{flex:1,alignItems:"center",justifyContent:"center",backgroundColor:BG}, brand:{color:PURPLE,fontSize:18,fontWeight:"800"},
   lockScreen:{flex:1,backgroundColor:"#21152F",alignItems:"center",justifyContent:"center",padding:28},lockLogo:{width:156,height:156,borderRadius:30,borderWidth:1,borderColor:"#C9C7D1",marginBottom:18},lockTitle:{fontSize:25,fontWeight:"900",color:"#FFF",marginTop:12},lockProfileText:{fontSize:12,color:"#E4DCEB",marginTop:5,textAlign:"center"},lockSub:{fontSize:14,color:"#D3C5DE",marginTop:10,marginBottom:26},lockInput:{width:"100%",backgroundColor:"#382747",borderRadius:14,padding:16,color:"#FFF",textAlign:"right",fontSize:16},primaryWide:{width:"100%",backgroundColor:"#9B70C7",padding:16,borderRadius:14,alignItems:"center",marginTop:14},primaryText:{color:"#FFF",fontWeight:"800",fontSize:15},bioButton:{padding:15,marginTop:10},bioText:{color:"#E5D5F4",fontWeight:"700"},
   header:{paddingHorizontal:20,paddingTop:14,paddingBottom:10,minHeight:64,flexDirection:"row",alignItems:"center",justifyContent:"space-between"},headerLogo:{width:38,height:38,borderRadius:11},eyebrow:{fontSize:9,letterSpacing:2,color:MUTED,fontWeight:"800"},headerTitle:{fontSize:17,fontWeight:"900",color:INK,marginTop:3,flexShrink:1},avatar:{width:42,height:42,borderRadius:15,backgroundColor:"#E9DDF4",alignItems:"center",justifyContent:"center"},avatarText:{fontSize:22,color:PURPLE},
-  content:{padding:16,paddingBottom:28},profileCard:{backgroundColor:"#332344",borderRadius:19,padding:17,marginBottom:14,borderWidth:1,borderColor:"#C9C7D1"},profileTitle:{fontSize:18,fontWeight:"900",color:"#FFFFFF",textAlign:"right",marginBottom:7},profileLine:{fontSize:12,color:"#E4DCEB",textAlign:"right",lineHeight:22},profileHint:{fontSize:11,color:"#D0C5DA",textAlign:"right",lineHeight:20},saveProfileButton:{backgroundColor:PURPLE,padding:13,borderRadius:12,alignItems:"center",marginTop:6},hero:{backgroundColor:"#38264B",borderRadius:24,padding:22,marginBottom:14},heroSmall:{color:"#D7C4E9",fontSize:13,textAlign:"center"},heroTitle:{color:"#FFF",fontSize:24,fontWeight:"900",marginTop:8,textAlign:"center"},heroDate:{color:"#E1D3ED",fontSize:12,marginTop:8,textAlign:"center"},stats:{flexDirection:"row",gap:9,marginBottom:22},stat:{flex:1,backgroundColor:"#FFF",borderRadius:17,paddingVertical:15,alignItems:"center",borderWidth:1,borderColor:"#EEE7F3"},statValue:{fontSize:22,fontWeight:"900",color:PURPLE},statLabel:{fontSize:11,color:MUTED,marginTop:4},
+  content:{padding:16,paddingBottom:28},profileCard:{backgroundColor:"#332344",borderRadius:19,padding:17,marginBottom:14,borderWidth:1,borderColor:"#C9C7D1"},profileTitle:{fontSize:18,fontWeight:"900",color:"#FFFFFF",textAlign:"right",marginBottom:7},profileLine:{fontSize:12,color:"#E4DCEB",textAlign:"right",lineHeight:22},profileHint:{fontSize:11,color:"#D0C5DA",textAlign:"right",lineHeight:20},saveProfileButton:{backgroundColor:PURPLE,padding:13,borderRadius:12,alignItems:"center",marginTop:6},hero:{backgroundColor:"#38264B",borderRadius:24,padding:22,marginBottom:14},heroSmall:{color:"#D7C4E9",fontSize:13,textAlign:"center"},heroTitle:{color:"#FFF",fontSize:24,fontWeight:"900",marginTop:8,textAlign:"center"},heroDate:{color:"#E1D3ED",fontSize:12,marginTop:8,textAlign:"center"},heroJalaliDate:{color:"#F4D58D",fontSize:19,fontWeight:"900",marginTop:5,textAlign:"center"},stats:{flexDirection:"row",gap:9,marginBottom:22},stat:{flex:1,backgroundColor:"#FFF",borderRadius:17,paddingVertical:15,alignItems:"center",borderWidth:1,borderColor:"#EEE7F3"},statValue:{fontSize:22,fontWeight:"900",color:PURPLE},statLabel:{fontSize:11,color:MUTED,marginTop:4},
   section:{marginBottom:22},sectionTitle:{fontSize:17,fontWeight:"900",color:INK,marginBottom:12,textAlign:"right"},quickGrid:{flexDirection:"row",flexWrap:"wrap",gap:10},quick:{width:"48%",backgroundColor:"#FFF",borderRadius:17,padding:16,borderWidth:1,borderColor:"#EEE7F3"},quickIcon:{fontSize:23,color:PURPLE},quickTitle:{fontSize:13,fontWeight:"800",color:INK,marginTop:8},
   muted:{fontSize:12,color:MUTED,lineHeight:21,textAlign:"right"},listCard:{backgroundColor:"#FFF",padding:15,borderRadius:16,marginTop:10,borderWidth:1,borderColor:"#EEE7F3"},cardTitle:{fontSize:15,fontWeight:"800",color:INK,textAlign:"right"},cardRow:{flexDirection:"row",justifyContent:"space-between",alignItems:"center"},timeTag:{backgroundColor:"#F0E7F7",color:PURPLE,paddingHorizontal:10,paddingVertical:5,borderRadius:9,fontWeight:"800"},addButton:{backgroundColor:"#EDE2F5",padding:13,borderRadius:13,alignItems:"center"},addText:{color:PURPLE,fontWeight:"900"},smsButton:{alignSelf:"flex-start",backgroundColor:"#F0E7F7",paddingHorizontal:13,paddingVertical:8,borderRadius:10,marginTop:10},smsText:{color:PURPLE,fontSize:12,fontWeight:"800"},empty:{padding:25,alignItems:"center",backgroundColor:"#FFF",borderRadius:15,marginTop:10},
   nav:{flexDirection:"row",backgroundColor:"#FFF",paddingTop:10,paddingBottom:7,borderTopWidth:1,borderColor:"#EEE7F3"},navItem:{flex:1,alignItems:"center"},navIcon:{fontSize:19,color:"#A89CB2"},navLabel:{fontSize:9,color:"#A89CB2",marginTop:3},navActive:{color:PURPLE,fontWeight:"900"},
