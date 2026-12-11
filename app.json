@@ -10,7 +10,8 @@
       "package": "com.torangrayaneh.salonmanager",
       "versionCode": 1,
       "adaptiveIcon": {
-        "backgroundColor": "#21152F"
+        "backgroundColor": "#21152F",
+        "foregroundImage": "./assets/salon-icon.png"
       },
       "permissions": []
     },
@@ -18,6 +19,7 @@
       "expo-sqlite",
       "expo-secure-store",
       "expo-local-authentication"
-    ]
+    ],
+    "icon": "./assets/salon-icon.png"
   }
 }
