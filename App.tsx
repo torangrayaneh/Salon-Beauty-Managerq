@@ -270,7 +270,7 @@ export default function App() {
               </TouchableOpacity>
               {serviceDropdownOpen && <View style={s.dropdownList}>{services.map(v=><TouchableOpacity key={v.id} style={[s.dropdownOption,serviceId===String(v.id)&&s.dropdownOptionOn]} onPress={()=>{setServiceId(String(v.id));setServiceDropdownOpen(false);}}><Text style={[s.dropdownOptionText,serviceId===String(v.id)&&s.dropdownOptionTextOn]}>{v.title}</Text></TouchableOpacity>)}
                 <TouchableOpacity style={s.dropdownAdd} onPress={()=>{setServiceDropdownOpen(false);setModal("service");}}><Text style={s.dropdownAddText}>＋ افزودن نوع خدمات جدید</Text></TouchableOpacity>
-              </View>
+              </View>}
               <View style={s.weekHeading}><Text style={s.fieldLabel}>انتخاب روز و تاریخ شمسی</Text><View style={s.weekNav}><TouchableOpacity style={s.weekArrow} onPress={()=>{setWeekOffset(v=>v-1);setTime("");}}><Text style={s.weekArrowText}>›</Text></TouchableOpacity><TouchableOpacity style={s.weekArrow} onPress={()=>{setWeekOffset(v=>v+1);setTime("");}}><Text style={s.weekArrowText}>‹</Text></TouchableOpacity></View></View>
               <Text style={s.selectedDate}>{weekdayFa(date)}، {jalaliDate(date)}</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.weekStrip}>
