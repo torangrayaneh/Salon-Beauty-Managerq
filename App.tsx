@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  Alert, KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView,
+  Alert, Image, KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView,
   StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View
 } from "react-native";
 import * as SQLite from "expo-sqlite";
@@ -45,6 +45,10 @@ const weekFromSaturday = (base: Date, offset = 0) => {
 export default function App() {
   const [ready, setReady] = useState(false);
   const [locked, setLocked] = useState(true);
+  const [salonName, setSalonName] = useState("");
+  const [managerName, setManagerName] = useState("");
+  const [salonPhone, setSalonPhone] = useState("");
+  const [salonAddress, setSalonAddress] = useState("");
   const [hasPassword, setHasPassword] = useState(false);
   const [password, setPassword] = useState("");
   const [tab, setTab] = useState<"home"|"customers"|"appointments"|"services"|"reports"|"settings">("home");
@@ -86,11 +90,21 @@ export default function App() {
       if (!serviceCount?.count) {
         DEFAULT_SERVICE_NAMES.forEach(title => db.runSync("INSERT INTO services (title,price,duration) VALUES (?,?,?)", title, 0, 60));
       }
-      const saved = await SecureStore.getItemAsync("salon_password_hash");
+      const [saved, savedSalonName, savedManagerName, savedSalonPhone, savedSalonAddress] = await Promise.all([
+        SecureStore.getItemAsync("salon_password_hash"),
+        SecureStore.getItemAsync("salon_profile_name"),
+        SecureStore.getItemAsync("salon_profile_manager"),
+        SecureStore.getItemAsync("salon_profile_phone"),
+        SecureStore.getItemAsync("salon_profile_address")
+      ]);
       setHasPassword(!!saved);
+      setSalonName(savedSalonName || "");
+      setManagerName(savedManagerName || "");
+      setSalonPhone(savedSalonPhone || "");
+      setSalonAddress(savedSalonAddress || "");
       await refresh();
       setReady(true);
-      if (!saved) setLocked(false);
+      if (saved) await biometric();
     })().catch(e => Alert.alert("خطا", String(e)));
   }, []);
 
@@ -166,6 +180,20 @@ export default function App() {
     const result = await SMS.sendSMSAsync([a.phone], message);
     if (result.result === "sent") Alert.alert("پیامک", "پیامک ارسال شد.");
   }
+  async function saveSalonProfile() {
+    try {
+      await Promise.all([
+        SecureStore.setItemAsync("salon_profile_name", salonName.trim()),
+        SecureStore.setItemAsync("salon_profile_manager", managerName.trim()),
+        SecureStore.setItemAsync("salon_profile_phone", salonPhone.trim()),
+        SecureStore.setItemAsync("salon_profile_address", salonAddress.trim())
+      ]);
+      Alert.alert("ذخیره شد", "مشخصات سالن با موفقیت ذخیره شد.");
+    } catch (e) {
+      Alert.alert("خطا", "ذخیره مشخصات سالن انجام نشد: " + String(e));
+    }
+  }
+
   async function backup() {
     try {
       const pass = await SecureStore.getItemAsync("salon_password_hash");
@@ -228,8 +256,9 @@ export default function App() {
   if (!ready) return <SafeAreaView style={s.center}><Text style={s.brand}>در حال آماده‌سازی سالن...</Text></SafeAreaView>;
   if (locked) return <SafeAreaView style={s.lockScreen}>
     <StatusBar barStyle="light-content" />
-    <Text style={s.lockIcon}>✦</Text><Text style={s.lockTitle}>مدیریت سالن زیبایی</Text>
-    <Text style={s.lockSub}>{hasPassword ? "برای ورود رمز اصلی را وارد کنید" : "برای شروع، رمز اصلی بسازید"}</Text>
+    <Image source={require("./assets/salon-icon.png")} style={s.lockLogo} resizeMode="contain" />
+    <Text style={s.lockTitle}>{salonName || "مدیریت سالن زیبایی"}</Text>
+    <Text style={s.lockSub}>{hasPassword ? "برای ورود، اثر انگشت را لمس کنید یا رمز اصلی را وارد کنید" : "برای شروع، رمز اصلی بسازید"}</Text>
     <TextInput style={s.lockInput} value={password} onChangeText={setPassword} placeholder="رمز اصلی" placeholderTextColor="#B9A9C9" secureTextEntry />
     <TouchableOpacity style={s.primaryWide} onPress={unlock}><Text style={s.primaryText}>{hasPassword ? "ورود به برنامه" : "ثبت رمز و شروع"}</Text></TouchableOpacity>
     {hasPassword && <TouchableOpacity style={s.bioButton} onPress={biometric}><Text style={s.bioText}>ورود با اثر انگشت</Text></TouchableOpacity>}
@@ -237,10 +266,17 @@ export default function App() {
 
   return <SafeAreaView style={s.safe}>
     <StatusBar barStyle="dark-content" backgroundColor={BG} />
-    <View style={s.header}><View><Text style={s.eyebrow}>SALON MANAGEMENT</Text><Text style={s.headerTitle}>مرکز مدیریت سالن</Text></View><TouchableOpacity style={s.avatar} onPress={() => setTab("settings")}><Text style={s.avatarText}>✦</Text></TouchableOpacity></View>
+    <View style={s.header}><View><Text style={s.eyebrow}>SALON MANAGEMENT</Text><Text style={s.headerTitle}>{salonName || "مرکز مدیریت سالن"}</Text></View><TouchableOpacity style={s.avatar} onPress={() => setTab("settings")}><Image source={require("./assets/salon-icon.png")} style={s.headerLogo} resizeMode="contain" /></TouchableOpacity></View>
     <ScrollView contentContainerStyle={s.content}>
       {tab === "home" && <>
         <View style={s.hero}><Text style={s.heroSmall}>خوش آمدید</Text><Text style={s.heroTitle}>امروز سالن شما</Text><Text style={s.heroDate}>{new Date().toLocaleDateString("fa-IR", { weekday:"long", year:"numeric", month:"long", day:"numeric" })}</Text></View>
+        <View style={s.profileCard}>
+          <Text style={s.profileTitle}>{salonName || "نام سالن ثبت نشده است"}</Text>
+          {!!managerName && <Text style={s.profileLine}>مدیریت: {managerName}</Text>}
+          {!!salonPhone && <Text style={s.profileLine}>تلفن: {salonPhone}</Text>}
+          {!!salonAddress && <Text style={s.profileLine}>نشانی: {salonAddress}</Text>}
+          {!managerName && !salonPhone && !salonAddress && <Text style={s.profileHint}>برای نمایش اطلاعات سالن، مشخصات را در بخش تنظیمات تکمیل کنید.</Text>}
+        </View>
         <View style={s.stats}><Stat label="مشتریان" value={customers.length}/><Stat label="نوبت امروز" value={todayAppointments.length}/><Stat label="خدمات" value={services.length}/></View>
         <Section title="دسترسی سریع"><View style={s.quickGrid}><Quick title="ثبت مشتری" icon="＋" onPress={() => setModal("customer")}/><Quick title="ثبت نوبت" icon="◷" onPress={() => setModal("appointment")}/><Quick title="تعریف خدمت" icon="✧" onPress={() => setModal("service")}/><Quick title="گزارش‌ها" icon="▤" onPress={() => setTab("reports")}/></View></Section>
         <Section title="نوبت‌های امروز"><Text style={s.muted}>{todayAppointments.length ? "فهرست نوبت‌های امروز" : "هنوز نوبتی برای امروز ثبت نشده است."}</Text>{todayAppointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)} onPayment={()=>openPayment(a)}/>)}</Section>
@@ -249,7 +285,17 @@ export default function App() {
       {tab === "services" && <Section title="خدمات سالن"><TouchableOpacity style={s.addButton} onPress={() => setModal("service")}><Text style={s.addText}>＋ افزودن خدمت</Text></TouchableOpacity>{services.map(v => <View style={s.listCard} key={v.id}><Text style={s.cardTitle}>{v.title}</Text><Text style={s.muted}>{money(v.price)}  •  {v.duration} دقیقه</Text></View>)}{!services.length && <Empty text="خدمتی ثبت نشده است."/>}</Section>}
       {tab === "appointments" && <Section title="مدیریت نوبت‌ها"><TouchableOpacity style={s.addButton} onPress={() => setModal("appointment")}><Text style={s.addText}>＋ ثبت نوبت جدید</Text></TouchableOpacity>{appointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)} onPayment={()=>openPayment(a)}/>)} {!appointments.length && <Empty text="هنوز نوبتی ثبت نشده است."/>}</Section>}
       {tab === "reports" && <Section title="گزارش‌های سالن"><View style={s.reportCard}><Text style={s.muted}>تعداد کل مشتریان</Text><Text style={s.reportValue}>{customers.length}</Text></View><View style={s.reportCard}><Text style={s.muted}>تعداد کل نوبت‌ها</Text><Text style={s.reportValue}>{appointments.length}</Text></View><View style={s.reportCard}><Text style={s.muted}>تعداد بدهکاران</Text><Text style={s.reportValue}>{debtors.length}</Text></View><View style={s.reportCard}><Text style={s.muted}>جمع مانده بدهی مشتریان</Text><Text style={s.reportValue}>{money(debtors.reduce((sum,a)=>sum+Math.max(0,(a.price||0)-(a.paid_total||0)),0))}</Text></View><View style={s.reportCard}><Text style={s.muted}>جمع دریافتی واقعی</Text><Text style={s.reportValue}>{money(revenue)}</Text></View><Text style={s.hint}>فهرست بدهکاران؛ با ثبت دریافت بعدی، مانده به‌صورت خودکار محاسبه می‌شود.</Text>{debtors.map(a=><View key={a.id} style={s.listCard}><Text style={s.cardTitle}>{a.customer_name}</Text><Text style={s.muted}>{a.service_title} • مبلغ خدمت: {money(a.price||0)}</Text><Text style={s.debtText}>مانده بدهی: {money(Math.max(0,(a.price||0)-(a.paid_total||0)))}</Text><TouchableOpacity style={s.smsButton} onPress={()=>openPayment(a)}><Text style={s.smsText}>ثبت دریافت وجه</Text></TouchableOpacity></View>)}{!debtors.length&&<Empty text="در حال حاضر مشتری بدهکار وجود ندارد."/>}</Section>}
-      {tab === "settings" && <Section title="تنظیمات و امنیت"><View style={s.listCard}><Text style={s.cardTitle}>ذخیره‌سازی آفلاین</Text><Text style={s.muted}>اطلاعات مشتریان، خدمات و نوبت‌ها روی همین گوشی نگهداری می‌شود.</Text></View><TouchableOpacity style={s.listCard} onPress={backup}><Text style={s.cardTitle}>پشتیبان‌گیری رمزگذاری‌شده</Text><Text style={s.muted}>ساخت فایل رمزگذاری‌شده و اشتراک‌گذاری آن</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={restoreBackup}><Text style={s.cardTitle}>بازیابی پشتیبان</Text><Text style={s.muted}>انتخاب فایل پشتیبان؛ اطلاعات فعلی پس از تأیید جایگزین می‌شود</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={() => { setLocked(true); setTab("home"); }}><Text style={s.cardTitle}>قفل کردن برنامه</Text><Text style={s.muted}>برای خروج امن از محیط مدیریت</Text></TouchableOpacity><Text style={s.hint}>بازیابی فایل پشتیبان در نسخه بعدی تکمیل می‌شود.</Text></Section>}
+      {tab === "settings" && <Section title="تنظیمات و امنیت">
+        <View style={s.listCard}>
+          <Text style={s.cardTitle}>مشخصات سالن</Text>
+          <Text style={s.hint}>این اطلاعات در صفحه اصلی و بخش معرفی سالن نمایش داده می‌شوند.</Text>
+          <Field label="نام سالن" value={salonName} onChange={setSalonName} placeholder="نام سالن زیبایی"/>
+          <Field label="نام مدیریت" value={managerName} onChange={setManagerName} placeholder="نام مدیر یا مدیریت"/>
+          <Field label="شماره تلفن" value={salonPhone} onChange={setSalonPhone} placeholder="شماره تماس سالن" keyboard="phone-pad"/>
+          <Field label="آدرس سالن" value={salonAddress} onChange={setSalonAddress} placeholder="نشانی کامل سالن"/>
+          <TouchableOpacity style={s.saveProfileButton} onPress={saveSalonProfile}><Text style={s.primaryText}>ذخیره مشخصات سالن</Text></TouchableOpacity>
+        </View>
+        <View style={s.listCard}><Text style={s.cardTitle}>ذخیره‌سازی آفلاین</Text><Text style={s.muted}>اطلاعات مشتریان، خدمات و نوبت‌ها روی همین گوشی نگهداری می‌شود.</Text></View><TouchableOpacity style={s.listCard} onPress={backup}><Text style={s.cardTitle}>پشتیبان‌گیری رمزگذاری‌شده</Text><Text style={s.muted}>ساخت فایل رمزگذاری‌شده و اشتراک‌گذاری آن</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={restoreBackup}><Text style={s.cardTitle}>بازیابی پشتیبان</Text><Text style={s.muted}>انتخاب فایل پشتیبان؛ اطلاعات فعلی پس از تأیید جایگزین می‌شود</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={() => { setLocked(true); setTab("home"); }}><Text style={s.cardTitle}>قفل کردن برنامه</Text><Text style={s.muted}>برای خروج امن از محیط مدیریت</Text></TouchableOpacity><Text style={s.hint}>برای امنیت بیشتر، در شروع برنامه احراز هویت اثر انگشت فعال می‌شود و رمز اصلی نیز به‌عنوان راه جایگزین در دسترس است.</Text></Section>}
     </ScrollView>
     <View style={s.nav}>{(["home","customers","appointments","services","reports","settings"] as const).map((t,i) => <TouchableOpacity key={t} style={s.navItem} onPress={() => setTab(t)}><Text style={[s.navIcon, tab===t && s.navActive]}>{["⌂","♙","◷","✧","▤","⚙"][i]}</Text><Text style={[s.navLabel, tab===t && s.navActive]}>{["خانه","مشتری","نوبت","خدمات","گزارش","تنظیمات"][i]}</Text></TouchableOpacity>)}</View>
 
@@ -306,9 +352,9 @@ function AppointmentCard({item,onSms,onPayment}:{item:Appointment;onSms:()=>void
 
 const s = StyleSheet.create({
   safe:{flex:1,backgroundColor:BG}, center:{flex:1,alignItems:"center",justifyContent:"center",backgroundColor:BG}, brand:{color:PURPLE,fontSize:18,fontWeight:"800"},
-  lockScreen:{flex:1,backgroundColor:"#21152F",alignItems:"center",justifyContent:"center",padding:28},lockIcon:{fontSize:54,color:"#D9C3F0"},lockTitle:{fontSize:25,fontWeight:"900",color:"#FFF",marginTop:12},lockSub:{fontSize:14,color:"#D3C5DE",marginTop:10,marginBottom:26},lockInput:{width:"100%",backgroundColor:"#382747",borderRadius:14,padding:16,color:"#FFF",textAlign:"right",fontSize:16},primaryWide:{width:"100%",backgroundColor:"#9B70C7",padding:16,borderRadius:14,alignItems:"center",marginTop:14},primaryText:{color:"#FFF",fontWeight:"800",fontSize:15},bioButton:{padding:15,marginTop:10},bioText:{color:"#E5D5F4",fontWeight:"700"},
-  header:{paddingHorizontal:20,paddingTop:14,paddingBottom:10,flexDirection:"row",alignItems:"center",justifyContent:"space-between"},eyebrow:{fontSize:9,letterSpacing:2,color:MUTED,fontWeight:"800"},headerTitle:{fontSize:22,fontWeight:"900",color:INK,marginTop:3},avatar:{width:42,height:42,borderRadius:15,backgroundColor:"#E9DDF4",alignItems:"center",justifyContent:"center"},avatarText:{fontSize:22,color:PURPLE},
-  content:{padding:16,paddingBottom:28},hero:{backgroundColor:"#38264B",borderRadius:24,padding:22,marginBottom:14},heroSmall:{color:"#D7C4E9",fontSize:13},heroTitle:{color:"#FFF",fontSize:24,fontWeight:"900",marginTop:8},heroDate:{color:"#E1D3ED",fontSize:12,marginTop:8},stats:{flexDirection:"row",gap:9,marginBottom:22},stat:{flex:1,backgroundColor:"#FFF",borderRadius:17,paddingVertical:15,alignItems:"center",borderWidth:1,borderColor:"#EEE7F3"},statValue:{fontSize:22,fontWeight:"900",color:PURPLE},statLabel:{fontSize:11,color:MUTED,marginTop:4},
+  lockScreen:{flex:1,backgroundColor:"#21152F",alignItems:"center",justifyContent:"center",padding:28},lockLogo:{width:156,height:156,borderRadius:30,borderWidth:1,borderColor:"#C9C7D1",marginBottom:18},lockTitle:{fontSize:25,fontWeight:"900",color:"#FFF",marginTop:12},lockSub:{fontSize:14,color:"#D3C5DE",marginTop:10,marginBottom:26},lockInput:{width:"100%",backgroundColor:"#382747",borderRadius:14,padding:16,color:"#FFF",textAlign:"right",fontSize:16},primaryWide:{width:"100%",backgroundColor:"#9B70C7",padding:16,borderRadius:14,alignItems:"center",marginTop:14},primaryText:{color:"#FFF",fontWeight:"800",fontSize:15},bioButton:{padding:15,marginTop:10},bioText:{color:"#E5D5F4",fontWeight:"700"},
+  header:{paddingHorizontal:20,paddingTop:14,paddingBottom:10,flexDirection:"row",alignItems:"center",justifyContent:"space-between"},headerLogo:{width:38,height:38,borderRadius:11},eyebrow:{fontSize:9,letterSpacing:2,color:MUTED,fontWeight:"800"},headerTitle:{fontSize:22,fontWeight:"900",color:INK,marginTop:3},avatar:{width:42,height:42,borderRadius:15,backgroundColor:"#E9DDF4",alignItems:"center",justifyContent:"center"},avatarText:{fontSize:22,color:PURPLE},
+  content:{padding:16,paddingBottom:28},profileCard:{backgroundColor:"#332344",borderRadius:19,padding:17,marginBottom:14,borderWidth:1,borderColor:"#C9C7D1"},profileTitle:{fontSize:18,fontWeight:"900",color:"#FFFFFF",textAlign:"right",marginBottom:7},profileLine:{fontSize:12,color:"#E4DCEB",textAlign:"right",lineHeight:22},profileHint:{fontSize:11,color:"#D0C5DA",textAlign:"right",lineHeight:20},saveProfileButton:{backgroundColor:PURPLE,padding:13,borderRadius:12,alignItems:"center",marginTop:6},hero:{backgroundColor:"#38264B",borderRadius:24,padding:22,marginBottom:14},heroSmall:{color:"#D7C4E9",fontSize:13},heroTitle:{color:"#FFF",fontSize:24,fontWeight:"900",marginTop:8},heroDate:{color:"#E1D3ED",fontSize:12,marginTop:8},stats:{flexDirection:"row",gap:9,marginBottom:22},stat:{flex:1,backgroundColor:"#FFF",borderRadius:17,paddingVertical:15,alignItems:"center",borderWidth:1,borderColor:"#EEE7F3"},statValue:{fontSize:22,fontWeight:"900",color:PURPLE},statLabel:{fontSize:11,color:MUTED,marginTop:4},
   section:{marginBottom:22},sectionTitle:{fontSize:17,fontWeight:"900",color:INK,marginBottom:12,textAlign:"right"},quickGrid:{flexDirection:"row",flexWrap:"wrap",gap:10},quick:{width:"48%",backgroundColor:"#FFF",borderRadius:17,padding:16,borderWidth:1,borderColor:"#EEE7F3"},quickIcon:{fontSize:23,color:PURPLE},quickTitle:{fontSize:13,fontWeight:"800",color:INK,marginTop:8},
   muted:{fontSize:12,color:MUTED,lineHeight:21,textAlign:"right"},listCard:{backgroundColor:"#FFF",padding:15,borderRadius:16,marginTop:10,borderWidth:1,borderColor:"#EEE7F3"},cardTitle:{fontSize:15,fontWeight:"800",color:INK,textAlign:"right"},cardRow:{flexDirection:"row",justifyContent:"space-between",alignItems:"center"},timeTag:{backgroundColor:"#F0E7F7",color:PURPLE,paddingHorizontal:10,paddingVertical:5,borderRadius:9,fontWeight:"800"},addButton:{backgroundColor:"#EDE2F5",padding:13,borderRadius:13,alignItems:"center"},addText:{color:PURPLE,fontWeight:"900"},smsButton:{alignSelf:"flex-start",backgroundColor:"#F0E7F7",paddingHorizontal:13,paddingVertical:8,borderRadius:10,marginTop:10},smsText:{color:PURPLE,fontSize:12,fontWeight:"800"},empty:{padding:25,alignItems:"center",backgroundColor:"#FFF",borderRadius:15,marginTop:10},
   nav:{flexDirection:"row",backgroundColor:"#FFF",paddingTop:10,paddingBottom:7,borderTopWidth:1,borderColor:"#EEE7F3"},navItem:{flex:1,alignItems:"center"},navIcon:{fontSize:19,color:"#A89CB2"},navLabel:{fontSize:9,color:"#A89CB2",marginTop:3},navActive:{color:PURPLE,fontWeight:"900"},
