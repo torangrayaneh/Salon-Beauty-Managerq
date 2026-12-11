@@ -400,6 +400,9 @@ export default function App() {
   const revenue = appointments.reduce((sum,a) => sum + (a.paid_total||0), 0);
   const debtors = appointments.filter(a => a.status!=="لغو" && (a.price||0)>(a.paid_total||0));
 
+  const backToPreviousTab=()=>{const previous=tabHistory.current.pop();if(previous){lastTab.current=previous;setTab(previous);}else if(tab!=="home"){lastTab.current="home";setTab("home");}};
+  const swipeResponder=useMemo(()=>PanResponder.create({onMoveShouldSetPanResponder:(_,g)=>g.dx>55&&Math.abs(g.dx)>Math.abs(g.dy)*1.35,onPanResponderRelease:(_,g)=>{if(g.dx>75) backToPreviousTab();}}),[tab]);
+
 
   if (!ready) return <SafeAreaView style={s.center}><Text style={s.brand}>در حال آماده‌سازی سالن...</Text></SafeAreaView>;
   if (trialExpired && !activated) return <SafeAreaView style={s.lockScreen}>
@@ -432,8 +435,6 @@ export default function App() {
     {hasPassword && <TouchableOpacity style={s.bioButton} onPress={biometric}><Text style={s.bioText}>ورود با اثر انگشت</Text></TouchableOpacity>}
   </SafeAreaView>;
 
-  const backToPreviousTab=()=>{const previous=tabHistory.current.pop();if(previous){lastTab.current=previous;setTab(previous);}else if(tab!=="home"){lastTab.current="home";setTab("home");}};
-  const swipeResponder=useMemo(()=>PanResponder.create({onMoveShouldSetPanResponder:(_,g)=>g.dx>55&&Math.abs(g.dx)>Math.abs(g.dy)*1.35,onPanResponderRelease:(_,g)=>{if(g.dx>75) backToPreviousTab();}}),[tab]);
   return <SafeAreaView style={s.safe} {...swipeResponder.panHandlers}>
     <StatusBar barStyle="dark-content" backgroundColor={BG} />
     {tab!==lastTab.current && (()=>{tabHistory.current.push(lastTab.current);lastTab.current=tab;return null;})()}
