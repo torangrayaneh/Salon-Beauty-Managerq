@@ -15,7 +15,23 @@ import CryptoJS from "crypto-js";
 
 type Customer = { id: number; name: string; phone: string; note: string };
 type Service = { id: number; title: string; price: number; duration: number };
-type Appointment = { id: number; customer_id: number; service_id: number; date: string; time: string; status: string; customer_name?: string; phone?: string; service_title?: string; price?: number; paid_total?: number; completed_at?: string };
+type Appointment = { id: number; customer_id: number; service_id: number; date: string; time: string; status: string; customer_name?: string; phone?: string; service_title?: string; price?: number; paid_total?: number; completed_at?: string; duration?: number };
+type DaySegment = { kind: "free" | "busy"; start: string; end: string; appointment?: Appointment };
+const toMinutes = (time: string) => { const [h,m]=time.split(":").map(Number); return (h||0)*60+(m||0); };
+const fromMinutes = (minutes: number) => String(Math.floor(minutes/60)).padStart(2,"0")+":"+String(minutes%60).padStart(2,"0");
+function buildDayTimeline(items: Appointment[]): DaySegment[] {
+  const opening=9*60, closing=21*60;
+  const booked=items.filter(a=>a.status!=="لغو").map(a=>({a,start:toMinutes(a.time),end:toMinutes(a.time)+Math.max(30,a.duration||60)})).filter(x=>x.end>opening&&x.start<closing).sort((a,b)=>a.start-b.start);
+  const result:DaySegment[]=[]; let cursor=opening;
+  for(const item of booked){
+    const start=Math.max(opening,item.start), end=Math.min(closing,item.end);
+    if(start>cursor) result.push({kind:"free",start:fromMinutes(cursor),end:fromMinutes(start)});
+    result.push({kind:"busy",start:fromMinutes(start),end:fromMinutes(end),appointment:item.a});
+    cursor=Math.max(cursor,end);
+  }
+  if(cursor<closing) result.push({kind:"free",start:fromMinutes(cursor),end:fromMinutes(closing)});
+  return result;
+}
 
 const db = SQLite.openDatabaseSync("salon-manager.db");
 const PURPLE = "#6B3FA0";
@@ -112,7 +128,7 @@ export default function App() {
     setCustomers(db.getAllSync<Customer>("SELECT * FROM customers ORDER BY name"));
     setServices(db.getAllSync<Service>("SELECT * FROM services ORDER BY title"));
     setAppointments(db.getAllSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, s.title service_title, s.price,
-      COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.appointment_id=a.id),0) paid_total
+      COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.appointment_id=a.id),0) paid_total, s.duration
       FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id
       ORDER BY a.date DESC, a.time DESC`));
   }
@@ -151,6 +167,10 @@ export default function App() {
   }
   function saveAppointment() {
     if (!customerId || !serviceId || !date.trim() || !time.trim()) return Alert.alert("اطلاعات ناقص", "مشتری، نوع خدمات، تاریخ و ساعت را انتخاب کنید.");
+    const selectedDuration=Math.max(30,services.find(v=>String(v.id)===serviceId)?.duration||60);
+    const start=toMinutes(time), end=start+selectedDuration;
+    const conflict=appointments.some(a=>a.date===date&&a.status!=="لغو"&&start<toMinutes(a.time)+Math.max(30,a.duration||60)&&end>toMinutes(a.time));
+    if(conflict) return Alert.alert("تداخل نوبت", "این بازه زمانی با نوبت دیگری تداخل دارد. لطفاً ساعت آزاد دیگری انتخاب کنید.");
     db.runSync("INSERT INTO appointments (customer_id,service_id,date,time) VALUES (?,?,?,?)", Number(customerId), Number(serviceId), date.trim(), time.trim());
     clearForm(); setModal(null); refresh();
     Alert.alert("نوبت ثبت شد", "برای ارسال پیامک، نوبت را از فهرست باز کنید.");
@@ -249,7 +269,8 @@ export default function App() {
   }
 
   const today = localISO(new Date());
-  const todayAppointments = appointments.filter(a => a.date === today);
+  const todayAppointments = appointments.filter(a => a.date === today).sort((a,b)=>a.time.localeCompare(b.time));
+  const todayTimeline = buildDayTimeline(todayAppointments);
   const revenue = appointments.reduce((sum,a) => sum + (a.paid_total||0), 0);
   const debtors = appointments.filter(a => a.status!=="لغو" && (a.price||0)>(a.paid_total||0));
 
@@ -281,6 +302,7 @@ export default function App() {
           {!managerName && !salonPhone && !salonAddress && <Text style={s.profileHint}>برای نمایش اطلاعات سالن، مشخصات را در بخش تنظیمات تکمیل کنید.</Text>}
         </View>
         <View style={s.stats}><Stat label="مشتریان" value={customers.length}/><Stat label="نوبت امروز" value={todayAppointments.length}/><Stat label="خدمات" value={services.length}/></View>
+        <Section title="برنامه امروز سالن"><View style={s.scheduleCard}><View style={s.scheduleHeader}><Text style={s.scheduleCount}>{todayAppointments.length.toLocaleString("fa-IR")} مشتری نوبت‌دار</Text><Text style={s.scheduleCaption}>زمان‌بندی از ۰۹:۰۰ تا ۲۱:۰۰</Text></View>{todayTimeline.map((segment,index)=>segment.kind==="busy"&&segment.appointment?<TouchableOpacity key={"busy-"+segment.appointment.id+"-"+index} style={s.scheduleRow} onPress={()=>setTab("appointments")}><View style={[s.scheduleStatus,s.scheduleBusy]}><Text style={s.scheduleStatusText}>اشغال</Text></View><View style={s.scheduleTimes}><Text style={s.scheduleTime}>{segment.start} تا {segment.end}</Text><Text style={s.scheduleCustomer}>{segment.appointment.customer_name} • {segment.appointment.service_title}</Text></View></TouchableOpacity>:<TouchableOpacity key={"free-"+index} style={s.scheduleRow} onPress={()=>{setDate(today);setTime(segment.start);setModal("appointment");}}><View style={[s.scheduleStatus,s.scheduleFree]}><Text style={s.scheduleStatusText}>آزاد</Text></View><View style={s.scheduleTimes}><Text style={s.scheduleTime}>{segment.start} تا {segment.end}</Text><Text style={s.scheduleCustomer}>برای ثبت نوبت لمس کنید</Text></View></TouchableOpacity>)}<View style={s.scheduleLegend}><Text style={s.legendBusy}>● اشغال‌شده</Text><Text style={s.legendFree}>● زمان آزاد</Text></View></View></Section>
         <Section title="دسترسی سریع"><View style={s.quickGrid}><Quick title="ثبت مشتری" icon="＋" onPress={() => setModal("customer")}/><Quick title="ثبت نوبت" icon="◷" onPress={() => setModal("appointment")}/><Quick title="تعریف خدمت" icon="✧" onPress={() => setModal("service")}/><Quick title="گزارش‌ها" icon="▤" onPress={() => setTab("reports")}/></View></Section>
         <Section title="نوبت‌های امروز"><Text style={s.muted}>{todayAppointments.length ? "فهرست نوبت‌های امروز" : "هنوز نوبتی برای امروز ثبت نشده است."}</Text>{todayAppointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)} onPayment={()=>openPayment(a)}/>)}</Section>
       </>}
@@ -331,7 +353,7 @@ export default function App() {
               </ScrollView>
               <Text style={s.fieldLabel}>انتخاب ساعت</Text>
               <View style={s.timeGrid}>{timeSlots.map(slot=>{
-                const occupied=appointments.some(a=>a.date===date&&a.time===slot&&a.status!=="لغو");
+                const slotStart=toMinutes(slot); const selectedDuration=Math.max(30,services.find(v=>String(v.id)===serviceId)?.duration||60); const occupied=appointments.some(a=>a.date===date&&a.status!=="لغو"&&slotStart<toMinutes(a.time)+Math.max(30,a.duration||60)&&slotStart+selectedDuration>toMinutes(a.time));
                 return <TouchableOpacity key={slot} disabled={occupied} style={[s.timeCell,time===slot&&s.timeCellOn,occupied&&s.timeCellBusy]} onPress={()=>setTime(slot)}>
                   <Text style={[s.timeText,time===slot&&s.timeTextOn,occupied&&s.timeTextBusy]}>{slot}</Text>
                 </TouchableOpacity>;
@@ -361,6 +383,7 @@ const s = StyleSheet.create({
   section:{marginBottom:22},sectionTitle:{fontSize:17,fontWeight:"900",color:INK,marginBottom:12,textAlign:"right"},quickGrid:{flexDirection:"row",flexWrap:"wrap",gap:10},quick:{width:"48%",backgroundColor:"#FFF",borderRadius:17,padding:16,borderWidth:1,borderColor:"#EEE7F3"},quickIcon:{fontSize:23,color:PURPLE},quickTitle:{fontSize:13,fontWeight:"800",color:INK,marginTop:8},
   muted:{fontSize:12,color:MUTED,lineHeight:21,textAlign:"right"},listCard:{backgroundColor:"#FFF",padding:15,borderRadius:16,marginTop:10,borderWidth:1,borderColor:"#EEE7F3"},cardTitle:{fontSize:15,fontWeight:"800",color:INK,textAlign:"right"},cardRow:{flexDirection:"row",justifyContent:"space-between",alignItems:"center"},timeTag:{backgroundColor:"#F0E7F7",color:PURPLE,paddingHorizontal:10,paddingVertical:5,borderRadius:9,fontWeight:"800"},addButton:{backgroundColor:"#EDE2F5",padding:13,borderRadius:13,alignItems:"center"},addText:{color:PURPLE,fontWeight:"900"},smsButton:{alignSelf:"flex-start",backgroundColor:"#F0E7F7",paddingHorizontal:13,paddingVertical:8,borderRadius:10,marginTop:10},smsText:{color:PURPLE,fontSize:12,fontWeight:"800"},empty:{padding:25,alignItems:"center",backgroundColor:"#FFF",borderRadius:15,marginTop:10},
   nav:{flexDirection:"row",backgroundColor:"#FFF",paddingTop:10,paddingBottom:7,borderTopWidth:1,borderColor:"#EEE7F3"},navItem:{flex:1,alignItems:"center"},navIcon:{fontSize:19,color:"#A89CB2"},navLabel:{fontSize:9,color:"#A89CB2",marginTop:3},navActive:{color:PURPLE,fontWeight:"900"},
+  scheduleCard:{backgroundColor:"#FFF",borderRadius:18,padding:13,borderWidth:1,borderColor:"#E9DDF1"},scheduleHeader:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingBottom:10,marginBottom:5,borderBottomWidth:1,borderBottomColor:"#F0EAF4"},scheduleCount:{fontSize:13,fontWeight:"900",color:PURPLE},scheduleCaption:{fontSize:10,color:MUTED},scheduleRow:{flexDirection:"row",alignItems:"center",gap:10,paddingVertical:9,borderBottomWidth:1,borderBottomColor:"#F4F0F6"},scheduleStatus:{minWidth:62,paddingVertical:7,borderRadius:9,alignItems:"center"},scheduleBusy:{backgroundColor:"#FCE8E8"},scheduleFree:{backgroundColor:"#E5F4EA"},scheduleStatusText:{fontSize:11,fontWeight:"900",color:INK},scheduleTimes:{flex:1,alignItems:"flex-end"},scheduleTime:{fontSize:13,fontWeight:"900",color:INK},scheduleCustomer:{fontSize:11,color:MUTED,marginTop:3},scheduleLegend:{flexDirection:"row",justifyContent:"center",gap:20,paddingTop:10},legendBusy:{fontSize:11,color:"#B94B4B",fontWeight:"800"},legendFree:{fontSize:11,color:"#39845D",fontWeight:"800"},
   reportCard:{backgroundColor:"#FFF",borderRadius:16,padding:17,marginBottom:10},debtText:{fontSize:12,color:"#B45353",fontWeight:"900",textAlign:"right",marginTop:7},paidText:{fontSize:12,color:"#39845D",fontWeight:"900",textAlign:"right",marginTop:7},cardActions:{flexDirection:"row",alignItems:"center",gap:8,flexWrap:"wrap"},paymentButton:{backgroundColor:"#E7F3EC",paddingHorizontal:13,paddingVertical:8,borderRadius:10,marginTop:10},paymentText:{color:"#34734F",fontSize:12,fontWeight:"800"},reportValue:{fontSize:22,color:PURPLE,fontWeight:"900",textAlign:"right",marginTop:5},hint:{fontSize:11,color:MUTED,lineHeight:19,textAlign:"right",marginTop:8},
   modalShade:{flex:1,backgroundColor:"rgba(25,15,35,0.55)",justifyContent:"flex-end"},modalBox:{backgroundColor:BG,borderTopLeftRadius:25,borderTopRightRadius:25,padding:20,maxHeight:"92%"},modalTitle:{fontSize:19,fontWeight:"900",color:INK,textAlign:"right",marginBottom:16},field:{marginBottom:12},fieldLabel:{fontSize:12,fontWeight:"800",color:INK,textAlign:"right",marginBottom:6},input:{backgroundColor:"#FFF",borderRadius:12,padding:13,textAlign:"right",color:INK,borderWidth:1,borderColor:"#E8DFEE"},modalActions:{flexDirection:"row",gap:10,marginTop:14},cancelButton:{flex:1,padding:14,alignItems:"center",borderRadius:12,backgroundColor:"#EAE4EF"},cancelText:{color:INK,fontWeight:"800"},saveButton:{flex:1,padding:14,alignItems:"center",borderRadius:12,backgroundColor:PURPLE},chips:{flexDirection:"row",flexWrap:"wrap",gap:7,marginBottom:12},chip:{backgroundColor:"#FFF",padding:9,borderRadius:10,borderWidth:1,borderColor:"#E6DDEC"},chipOn:{backgroundColor:"#E9DDF4",borderColor:PURPLE},chipText:{fontSize:12,color:INK},
   dropdownButton:{backgroundColor:"#FFF",borderRadius:12,padding:14,borderWidth:1,borderColor:"#DCCCE9",flexDirection:"row",alignItems:"center",justifyContent:"space-between",marginBottom:8},dropdownValue:{fontSize:13,color:INK,fontWeight:"700"},dropdownArrow:{fontSize:18,color:PURPLE,fontWeight:"900"},dropdownList:{backgroundColor:"#FFF",borderRadius:12,borderWidth:1,borderColor:"#E8DFEE",marginBottom:14,overflow:"hidden"},dropdownOption:{paddingVertical:12,paddingHorizontal:14,borderBottomWidth:1,borderBottomColor:"#F0EAF4"},dropdownOptionOn:{backgroundColor:"#F0E7F7"},dropdownOptionText:{fontSize:13,color:INK,textAlign:"right"},dropdownOptionTextOn:{color:PURPLE,fontWeight:"900"},dropdownAdd:{padding:12,backgroundColor:"#F7F1FB",alignItems:"center"},dropdownAddText:{color:PURPLE,fontWeight:"900",fontSize:12},weekHeading:{flexDirection:"row",alignItems:"center",justifyContent:"space-between"},weekNav:{flexDirection:"row",gap:6},weekArrow:{width:34,height:34,borderRadius:10,backgroundColor:"#E9DDF4",alignItems:"center",justifyContent:"center"},weekArrowText:{fontSize:22,color:PURPLE,fontWeight:"900"},selectedDate:{textAlign:"right",fontSize:13,fontWeight:"900",color:PURPLE,marginBottom:9},weekStrip:{gap:8,paddingBottom:12},dayCell:{width:76,minHeight:82,backgroundColor:"#FFF",borderRadius:14,borderWidth:1,borderColor:"#E8DFEE",alignItems:"center",justifyContent:"center",padding:8},dayCellOn:{backgroundColor:PURPLE,borderColor:PURPLE},dayName:{fontSize:11,color:MUTED,fontWeight:"800"},dayNumber:{fontSize:20,color:INK,fontWeight:"900",marginTop:3},dayMonth:{fontSize:10,color:MUTED,marginTop:2},dayTextOn:{color:"#FFF"},timeGrid:{flexDirection:"row",flexWrap:"wrap",gap:8,marginTop:5},timeCell:{width:"22%",minWidth:65,backgroundColor:"#FFF",borderRadius:11,borderWidth:1,borderColor:"#E8DFEE",paddingVertical:11,alignItems:"center"},timeCellOn:{backgroundColor:"#E9DDF4",borderColor:PURPLE,borderWidth:2},timeCellBusy:{backgroundColor:"#EEEAF0",borderColor:"#E5E0E8"},timeText:{fontSize:13,color:INK,fontWeight:"700"},timeTextOn:{color:PURPLE,fontWeight:"900"},timeTextBusy:{color:"#B6AEBB",textDecorationLine:"line-through"},dateHint:{fontSize:11,color:MUTED,textAlign:"right",marginTop:12}
