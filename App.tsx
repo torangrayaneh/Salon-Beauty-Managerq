@@ -83,6 +83,8 @@ export default function App() {
   const [price, setPrice] = useState("");
   const [duration, setDuration] = useState("60");
   const [customerId, setCustomerId] = useState("");
+  const [appointmentCustomerQuery, setAppointmentCustomerQuery] = useState("");
+  const [returnToAppointment, setReturnToAppointment] = useState(false);
   const [serviceId, setServiceId] = useState("");
   const [serviceDropdownOpen, setServiceDropdownOpen] = useState(false);
   const [date, setDate] = useState(localISO(new Date()));
@@ -156,9 +158,15 @@ export default function App() {
   }
 
   function saveCustomer() {
-    if (!name.trim() || !phone.trim()) return Alert.alert("اطلاعات ناقص", "نام و شماره تلفن مشتری را وارد کنید.");
+    if (!name.trim()) return Alert.alert("اطلاعات ناقص", "نام مشتری را وارد کنید.");
     db.runSync("INSERT INTO customers (name,phone,note) VALUES (?,?,?)", name.trim(), phone.trim(), note.trim());
-    clearForm(); setModal(null); refresh();
+    const inserted = db.getFirstSync<{id:number}>("SELECT last_insert_rowid() AS id");
+    const savedName=name.trim();
+    setName(""); setPhone(""); setNote("");
+    refresh();
+    if (returnToAppointment && inserted?.id) {
+      setCustomerId(String(inserted.id)); setAppointmentCustomerQuery(savedName); setReturnToAppointment(false); setModal("appointment");
+    } else { setModal(null); }
   }
   function saveService() {
     if (!serviceTitle.trim() || !price || Number(price) < 0) return Alert.alert("اطلاعات ناقص", "نام خدمت و مبلغ را وارد کنید.");
@@ -190,7 +198,7 @@ export default function App() {
   }
   function clearForm() {
     setName(""); setPhone(""); setNote(""); setServiceTitle(""); setPrice(""); setDuration("60");
-    setCustomerId(""); setServiceId(""); setServiceDropdownOpen(false);
+    setCustomerId(""); setAppointmentCustomerQuery(""); setServiceId(""); setServiceDropdownOpen(false);
   }
   async function sendReminder(a: Appointment) {
     if (!a.phone) return;
@@ -333,8 +341,11 @@ export default function App() {
             {modal==="service" && <><Field label="نام نوع خدمات" value={serviceTitle} onChange={setServiceTitle} placeholder="مثلاً کوتاهی مو"/><Field label="مبلغ (تومان)" value={price} onChange={setPrice} placeholder="مثلاً ۳۵۰۰۰۰" keyboard="numeric"/><Field label="مدت زمان (دقیقه)" value={duration} onChange={setDuration} placeholder="۶۰" keyboard="numeric"/></>}
             {modal==="payment" && paymentAppointment && <><Text style={s.cardTitle}>{paymentAppointment.customer_name} • {paymentAppointment.service_title}</Text><Text style={s.muted}>مبلغ خدمت: {money(paymentAppointment.price||0)} | دریافتی قبلی: {money(paymentAppointment.paid_total||0)} | مانده: {money(Math.max(0,(paymentAppointment.price||0)-(paymentAppointment.paid_total||0)))}</Text><Field label="زمان اتمام کار" value={completedAt} onChange={setCompletedAt} placeholder="مثلاً ۱۴:۳۰"/><Field label="مبلغ دریافتی این نوبت (تومان؛ صفر برای پرداخت‌نشده)" value={paymentAmount} onChange={setPaymentAmount} placeholder="۰" keyboard="numeric"/><Text style={s.fieldLabel}>روش پرداخت</Text><View style={s.chips}>{["نقدی","انتقال همراه‌بانک","کارت‌خوان","واریز کارت‌به‌کارت","سایر"].map(m=><TouchableOpacity key={m} style={[s.chip,paymentMethod===m&&s.chipOn]} onPress={()=>setPaymentMethod(m)}><Text style={s.chipText}>{m}</Text></TouchableOpacity>)}</View><Text style={s.hint}>اگر مشتری پرداخت نکرد، مبلغ را صفر بگذارید. بعداً می‌توانید دریافت جدید ثبت کنید.</Text></>}
             {modal==="appointment" && <>
-              <Text style={s.fieldLabel}>انتخاب مشتری</Text>
-              <View style={s.chips}>{customers.map(c => <TouchableOpacity key={c.id} style={[s.chip,customerId===String(c.id)&&s.chipOn]} onPress={()=>setCustomerId(String(c.id))}><Text style={s.chipText}>{c.name}</Text></TouchableOpacity>)}</View>
+              <Text style={s.fieldLabel}>نام مشتری</Text>
+              <TextInput style={s.input} value={appointmentCustomerQuery} onChangeText={v=>{setAppointmentCustomerQuery(v);setCustomerId("");}} placeholder="ابتدای نام مشتری را وارد کنید..." placeholderTextColor="#A79BAF" />
+              {!!appointmentCustomerQuery.trim() && !customerId && <View style={s.dropdownList}>{customers.filter(c=>c.name.toLocaleLowerCase().includes(appointmentCustomerQuery.trim().toLocaleLowerCase())).slice(0,6).map(c=><TouchableOpacity key={c.id} style={s.dropdownOption} onPress={()=>{setCustomerId(String(c.id));setAppointmentCustomerQuery(c.name);}}><Text style={s.dropdownOptionText}>{c.name}{c.phone ? " • "+c.phone : ""}</Text></TouchableOpacity>)}{!customers.some(c=>c.name.toLocaleLowerCase().includes(appointmentCustomerQuery.trim().toLocaleLowerCase())) && <TouchableOpacity style={s.dropdownAdd} onPress={()=>{setName(appointmentCustomerQuery.trim());setPhone("");setNote("");setReturnToAppointment(true);setModal("customer");}}><Text style={s.dropdownAddText}>＋ ثبت «{appointmentCustomerQuery.trim()}» به‌عنوان مشتری جدید</Text></TouchableOpacity>}</View>}
+              {!!customerId && <Text style={s.dateHint}>مشتری انتخاب‌شده: {appointmentCustomerQuery}</Text>}
+              <Text style={s.fieldLabel}>نوع خدمات</Text>
               <Text style={s.fieldLabel}>نوع خدمات</Text>
               <TouchableOpacity style={s.dropdownButton} onPress={()=>setServiceDropdownOpen(v=>!v)}>
                 <Text style={s.dropdownValue}>{services.find(v=>String(v.id)===serviceId)?.title || "انتخاب نوع خدمات"}</Text>
@@ -352,7 +363,9 @@ export default function App() {
                   <Text style={[s.dayMonth,date===day&&s.dayTextOn]}>{jalaliDate(day,{month:"long"})}</Text>
                 </TouchableOpacity>)}
               </ScrollView>
-              <Text style={s.fieldLabel}>انتخاب ساعت</Text>
+              <View style={s.daySummary}><Text style={s.daySummaryTitle}>وضعیت نوبت‌های این روز</Text><Text style={s.daySummaryCount}>{appointments.filter(a=>a.date===date&&a.status!=="لغو").length.toLocaleString("fa-IR")} نوبت ثبت‌شده</Text></View>
+              {buildDayTimeline(appointments.filter(a=>a.date===date)).map((seg,i)=><View key={"day-seg-"+i} style={s.daySegment}><View style={[s.daySegmentBadge,seg.kind==="busy"?s.scheduleBusy:s.scheduleFree]}><Text style={s.scheduleStatusText}>{seg.kind==="busy"?"اشغال":"آزاد"}</Text></View><View style={{flex:1,alignItems:"flex-end"}}><Text style={s.scheduleTime}>{seg.start} تا {seg.end}</Text><Text style={s.scheduleCustomer}>{seg.kind==="busy" ? (seg.appointment?.customer_name||"مشتری") : "بازه خالی برای رزرو"}</Text></View></View>)}
+              <Text style={s.fieldLabel}>انتخاب ساعت شروع</Text>
               <View style={s.timeGrid}>{timeSlots.map(slot=>{
                 const slotStart=toMinutes(slot); const selectedDuration=Math.max(30,services.find(v=>String(v.id)===serviceId)?.duration||60); const occupied=appointments.some(a=>a.date===date&&a.status!=="لغو"&&slotStart<toMinutes(a.time)+Math.max(30,a.duration||60)&&slotStart+selectedDuration>toMinutes(a.time));
                 return <TouchableOpacity key={slot} disabled={occupied} style={[s.timeCell,time===slot&&s.timeCellOn,occupied&&s.timeCellBusy]} onPress={()=>setTime(slot)}>
@@ -387,6 +400,7 @@ const s = StyleSheet.create({
   scheduleCard:{backgroundColor:"#FFF",borderRadius:18,padding:13,borderWidth:1,borderColor:"#E9DDF1"},scheduleHeader:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingBottom:10,marginBottom:5,borderBottomWidth:1,borderBottomColor:"#F0EAF4"},scheduleCount:{fontSize:13,fontWeight:"900",color:PURPLE},scheduleCaption:{fontSize:10,color:MUTED},scheduleRow:{flexDirection:"row",alignItems:"center",gap:10,paddingVertical:9,borderBottomWidth:1,borderBottomColor:"#F4F0F6"},scheduleStatus:{minWidth:62,paddingVertical:7,borderRadius:9,alignItems:"center"},scheduleBusy:{backgroundColor:"#FCE8E8"},scheduleFree:{backgroundColor:"#E5F4EA"},scheduleStatusText:{fontSize:11,fontWeight:"900",color:INK},scheduleTimes:{flex:1,alignItems:"flex-end"},scheduleTime:{fontSize:13,fontWeight:"900",color:INK},scheduleCustomer:{fontSize:11,color:MUTED,marginTop:3},scheduleLegend:{flexDirection:"row",justifyContent:"center",gap:20,paddingTop:10},legendBusy:{fontSize:11,color:"#B94B4B",fontWeight:"800"},legendFree:{fontSize:11,color:"#39845D",fontWeight:"800"},
   aboutHero:{backgroundColor:"#281637",borderRadius:24,padding:24,alignItems:"center",marginBottom:14,borderWidth:1,borderColor:"#C8A66A"},aboutLogo:{width:132,height:132,borderRadius:28,marginBottom:12},aboutTitle:{fontSize:22,fontWeight:"900",color:"#F4D58D",textAlign:"center"},aboutSubtitle:{fontSize:12,color:"#E8DDF0",marginTop:8},aboutVersion:{fontSize:11,color:"#D8B875",marginTop:10},aboutCard:{backgroundColor:"#FFF",borderRadius:18,padding:17,marginBottom:12,borderWidth:1,borderColor:"#E9DDF1"},aboutSectionTitle:{fontSize:16,fontWeight:"900",color:PURPLE,textAlign:"right",marginBottom:10},aboutBody:{fontSize:13,color:INK,lineHeight:25,textAlign:"right"},aboutRow:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingVertical:10,borderBottomWidth:1,borderBottomColor:"#F1ECF4"},aboutLabel:{fontSize:12,color:MUTED},aboutValue:{fontSize:13,color:INK,fontWeight:"800",textAlign:"right",flexShrink:1},aboutFooter:{fontSize:13,color:PURPLE,fontWeight:"900",textAlign:"center",marginVertical:18},
   reportCard:{backgroundColor:"#FFF",borderRadius:16,padding:17,marginBottom:10},debtText:{fontSize:12,color:"#B45353",fontWeight:"900",textAlign:"right",marginTop:7},paidText:{fontSize:12,color:"#39845D",fontWeight:"900",textAlign:"right",marginTop:7},cardActions:{flexDirection:"row",alignItems:"center",gap:8,flexWrap:"wrap"},paymentButton:{backgroundColor:"#E7F3EC",paddingHorizontal:13,paddingVertical:8,borderRadius:10,marginTop:10},paymentText:{color:"#34734F",fontSize:12,fontWeight:"800"},reportValue:{fontSize:22,color:PURPLE,fontWeight:"900",textAlign:"right",marginTop:5},hint:{fontSize:11,color:MUTED,lineHeight:19,textAlign:"right",marginTop:8},
+  daySummary:{backgroundColor:"#332344",borderRadius:13,padding:12,marginTop:8,marginBottom:8,flexDirection:"row",justifyContent:"space-between",alignItems:"center"},daySummaryTitle:{fontSize:12,color:"#FFF",fontWeight:"800"},daySummaryCount:{fontSize:12,color:"#F4D58D",fontWeight:"900"},daySegment:{flexDirection:"row",alignItems:"center",gap:10,paddingVertical:8,borderBottomWidth:1,borderBottomColor:"#EEE7F3"},daySegmentBadge:{minWidth:62,paddingVertical:7,borderRadius:9,alignItems:"center"},
   modalShade:{flex:1,backgroundColor:"rgba(25,15,35,0.55)",justifyContent:"flex-end"},modalBox:{backgroundColor:BG,borderTopLeftRadius:25,borderTopRightRadius:25,padding:20,maxHeight:"92%"},modalTitle:{fontSize:19,fontWeight:"900",color:INK,textAlign:"right",marginBottom:16},field:{marginBottom:12},fieldLabel:{fontSize:12,fontWeight:"800",color:INK,textAlign:"right",marginBottom:6},input:{backgroundColor:"#FFF",borderRadius:12,padding:13,textAlign:"right",color:INK,borderWidth:1,borderColor:"#E8DFEE"},modalActions:{flexDirection:"row",gap:10,marginTop:14},cancelButton:{flex:1,padding:14,alignItems:"center",borderRadius:12,backgroundColor:"#EAE4EF"},cancelText:{color:INK,fontWeight:"800"},saveButton:{flex:1,padding:14,alignItems:"center",borderRadius:12,backgroundColor:PURPLE},chips:{flexDirection:"row",flexWrap:"wrap",gap:7,marginBottom:12},chip:{backgroundColor:"#FFF",padding:9,borderRadius:10,borderWidth:1,borderColor:"#E6DDEC"},chipOn:{backgroundColor:"#E9DDF4",borderColor:PURPLE},chipText:{fontSize:12,color:INK},
   dropdownButton:{backgroundColor:"#FFF",borderRadius:12,padding:14,borderWidth:1,borderColor:"#DCCCE9",flexDirection:"row",alignItems:"center",justifyContent:"space-between",marginBottom:8},dropdownValue:{fontSize:13,color:INK,fontWeight:"700"},dropdownArrow:{fontSize:18,color:PURPLE,fontWeight:"900"},dropdownList:{backgroundColor:"#FFF",borderRadius:12,borderWidth:1,borderColor:"#E8DFEE",marginBottom:14,overflow:"hidden"},dropdownOption:{paddingVertical:12,paddingHorizontal:14,borderBottomWidth:1,borderBottomColor:"#F0EAF4"},dropdownOptionOn:{backgroundColor:"#F0E7F7"},dropdownOptionText:{fontSize:13,color:INK,textAlign:"right"},dropdownOptionTextOn:{color:PURPLE,fontWeight:"900"},dropdownAdd:{padding:12,backgroundColor:"#F7F1FB",alignItems:"center"},dropdownAddText:{color:PURPLE,fontWeight:"900",fontSize:12},weekHeading:{flexDirection:"row",alignItems:"center",justifyContent:"space-between"},weekNav:{flexDirection:"row",gap:6},weekArrow:{width:34,height:34,borderRadius:10,backgroundColor:"#E9DDF4",alignItems:"center",justifyContent:"center"},weekArrowText:{fontSize:22,color:PURPLE,fontWeight:"900"},selectedDate:{textAlign:"right",fontSize:13,fontWeight:"900",color:PURPLE,marginBottom:9},weekStrip:{gap:8,paddingBottom:12},dayCell:{width:76,minHeight:82,backgroundColor:"#FFF",borderRadius:14,borderWidth:1,borderColor:"#E8DFEE",alignItems:"center",justifyContent:"center",padding:8},dayCellOn:{backgroundColor:PURPLE,borderColor:PURPLE},dayName:{fontSize:11,color:MUTED,fontWeight:"800"},dayNumber:{fontSize:20,color:INK,fontWeight:"900",marginTop:3},dayMonth:{fontSize:10,color:MUTED,marginTop:2},dayTextOn:{color:"#FFF"},timeGrid:{flexDirection:"row",flexWrap:"wrap",gap:8,marginTop:5},timeCell:{width:"22%",minWidth:65,backgroundColor:"#FFF",borderRadius:11,borderWidth:1,borderColor:"#E8DFEE",paddingVertical:11,alignItems:"center"},timeCellOn:{backgroundColor:"#E9DDF4",borderColor:PURPLE,borderWidth:2},timeCellBusy:{backgroundColor:"#EEEAF0",borderColor:"#E5E0E8"},timeText:{fontSize:13,color:INK,fontWeight:"700"},timeTextOn:{color:PURPLE,fontWeight:"900"},timeTextBusy:{color:"#B6AEBB",textDecorationLine:"line-through"},dateHint:{fontSize:11,color:MUTED,textAlign:"right",marginTop:12}
 });
