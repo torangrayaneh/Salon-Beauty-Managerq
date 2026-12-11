@@ -21,6 +21,7 @@ const db = SQLite.openDatabaseSync("salon-manager.db");
 const PURPLE = "#6B3FA0";
 const INK = "#271B35";
 const MUTED = "#82778D";
+const DEFAULT_SERVICE_NAMES = ["کوتاهی مو","رنگ و مش","هایلایت","کراتین و احیا","براشینگ و شینیون","میکاپ","اصلاح و ابرو","کاشت و ترمیم ناخن","مانیکور و پدیکور","پاکسازی پوست","سایر خدمات"];
 const BG = "#F7F4FA";
 const money = (n: number) => new Intl.NumberFormat("fa-IR").format(n) + " تومان";
 const localISO = (d: Date) => {
@@ -59,6 +60,7 @@ export default function App() {
   const [duration, setDuration] = useState("60");
   const [customerId, setCustomerId] = useState("");
   const [serviceId, setServiceId] = useState("");
+  const [serviceDropdownOpen, setServiceDropdownOpen] = useState(false);
   const [date, setDate] = useState(localISO(new Date()));
   const [time, setTime] = useState("10:00");
   const [weekOffset, setWeekOffset] = useState(0);
@@ -73,6 +75,10 @@ export default function App() {
         CREATE TABLE IF NOT EXISTS services (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, price INTEGER NOT NULL, duration INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS appointments (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, service_id INTEGER NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, status TEXT DEFAULT 'ثبت‌شده');
       `);
+      const serviceCount = db.getFirstSync<{count:number}>("SELECT COUNT(*) AS count FROM services");
+      if (!serviceCount?.count) {
+        DEFAULT_SERVICE_NAMES.forEach(title => db.runSync("INSERT INTO services (title,price,duration) VALUES (?,?,?)", title, 0, 60));
+      }
       const saved = await SecureStore.getItemAsync("salon_password_hash");
       setHasPassword(!!saved);
       await refresh();
@@ -122,14 +128,14 @@ export default function App() {
     clearForm(); setModal(null); refresh();
   }
   function saveAppointment() {
-    if (!customerId || !serviceId || !date.trim() || !time.trim()) return Alert.alert("اطلاعات ناقص", "مشتری، خدمت، تاریخ و ساعت را انتخاب/وارد کنید.");
+    if (!customerId || !serviceId || !date.trim() || !time.trim()) return Alert.alert("اطلاعات ناقص", "مشتری، نوع خدمات، تاریخ و ساعت را انتخاب کنید.");
     db.runSync("INSERT INTO appointments (customer_id,service_id,date,time) VALUES (?,?,?,?)", Number(customerId), Number(serviceId), date.trim(), time.trim());
     clearForm(); setModal(null); refresh();
     Alert.alert("نوبت ثبت شد", "برای ارسال پیامک، نوبت را از فهرست باز کنید.");
   }
   function clearForm() {
     setName(""); setPhone(""); setNote(""); setServiceTitle(""); setPrice(""); setDuration("60");
-    setCustomerId(""); setServiceId("");
+    setCustomerId(""); setServiceId(""); setServiceDropdownOpen(false);
   }
   async function sendReminder(a: Appointment) {
     if (!a.phone) return;
@@ -224,15 +230,21 @@ export default function App() {
 
     <Modal visible={!!modal} transparent animationType="slide" onRequestClose={() => setModal(null)}>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={s.modalShade}>
-        <View style={s.modalBox}><Text style={s.modalTitle}>{modal==="customer" ? "ثبت مشتری جدید" : modal==="service" ? "تعریف خدمت جدید" : "ثبت نوبت جدید"}</Text>
+        <View style={s.modalBox}><Text style={s.modalTitle}>{modal==="customer" ? "ثبت مشتری جدید" : modal==="service" ? "تعریف نوع خدمات جدید" : "ثبت نوبت جدید"}</Text>
           <ScrollView keyboardShouldPersistTaps="handled">
             {modal==="customer" && <><Field label="نام مشتری" value={name} onChange={setName} placeholder="نام و نام خانوادگی"/><Field label="شماره موبایل" value={phone} onChange={setPhone} placeholder="09xxxxxxxxx" keyboard="phone-pad"/><Field label="یادداشت (اختیاری)" value={note} onChange={setNote} placeholder="توضیحات"/></>}
-            {modal==="service" && <><Field label="نام خدمت" value={serviceTitle} onChange={setServiceTitle} placeholder="مثلاً کوتاهی مو"/><Field label="مبلغ (تومان)" value={price} onChange={setPrice} placeholder="مثلاً ۳۵۰۰۰۰" keyboard="numeric"/><Field label="مدت زمان (دقیقه)" value={duration} onChange={setDuration} placeholder="۶۰" keyboard="numeric"/></>}
+            {modal==="service" && <><Field label="نام نوع خدمات" value={serviceTitle} onChange={setServiceTitle} placeholder="مثلاً کوتاهی مو"/><Field label="مبلغ (تومان)" value={price} onChange={setPrice} placeholder="مثلاً ۳۵۰۰۰۰" keyboard="numeric"/><Field label="مدت زمان (دقیقه)" value={duration} onChange={setDuration} placeholder="۶۰" keyboard="numeric"/></>}
             {modal==="appointment" && <>
               <Text style={s.fieldLabel}>انتخاب مشتری</Text>
               <View style={s.chips}>{customers.map(c => <TouchableOpacity key={c.id} style={[s.chip,customerId===String(c.id)&&s.chipOn]} onPress={()=>setCustomerId(String(c.id))}><Text style={s.chipText}>{c.name}</Text></TouchableOpacity>)}</View>
-              <Text style={s.fieldLabel}>انتخاب خدمت</Text>
-              <View style={s.chips}>{services.map(v => <TouchableOpacity key={v.id} style={[s.chip,serviceId===String(v.id)&&s.chipOn]} onPress={()=>setServiceId(String(v.id))}><Text style={s.chipText}>{v.title}</Text></TouchableOpacity>)}</View>
+              <Text style={s.fieldLabel}>نوع خدمات</Text>
+              <TouchableOpacity style={s.dropdownButton} onPress={()=>setServiceDropdownOpen(v=>!v)}>
+                <Text style={s.dropdownValue}>{services.find(v=>String(v.id)===serviceId)?.title || "انتخاب نوع خدمات"}</Text>
+                <Text style={s.dropdownArrow}>{serviceDropdownOpen ? "⌃" : "⌄"}</Text>
+              </TouchableOpacity>
+              {serviceDropdownOpen && <View style={s.dropdownList}>{services.map(v=><TouchableOpacity key={v.id} style={[s.dropdownOption,serviceId===String(v.id)&&s.dropdownOptionOn]} onPress={()=>{setServiceId(String(v.id));setServiceDropdownOpen(false);}}><Text style={[s.dropdownOptionText,serviceId===String(v.id)&&s.dropdownOptionTextOn]}>{v.title}</Text></TouchableOpacity>)}
+                <TouchableOpacity style={s.dropdownAdd} onPress={()=>{setServiceDropdownOpen(false);setModal("service");}}><Text style={s.dropdownAddText}>＋ افزودن نوع خدمات جدید</Text></TouchableOpacity>
+              </View>
               <View style={s.weekHeading}><Text style={s.fieldLabel}>انتخاب روز و تاریخ شمسی</Text><View style={s.weekNav}><TouchableOpacity style={s.weekArrow} onPress={()=>{setWeekOffset(v=>v-1);setTime("");}}><Text style={s.weekArrowText}>›</Text></TouchableOpacity><TouchableOpacity style={s.weekArrow} onPress={()=>{setWeekOffset(v=>v+1);setTime("");}}><Text style={s.weekArrowText}>‹</Text></TouchableOpacity></View></View>
               <Text style={s.selectedDate}>{weekdayFa(date)}، {jalaliDate(date)}</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.weekStrip}>
@@ -276,5 +288,5 @@ const s = StyleSheet.create({
   nav:{flexDirection:"row",backgroundColor:"#FFF",paddingTop:10,paddingBottom:7,borderTopWidth:1,borderColor:"#EEE7F3"},navItem:{flex:1,alignItems:"center"},navIcon:{fontSize:19,color:"#A89CB2"},navLabel:{fontSize:9,color:"#A89CB2",marginTop:3},navActive:{color:PURPLE,fontWeight:"900"},
   reportCard:{backgroundColor:"#FFF",borderRadius:16,padding:17,marginBottom:10},reportValue:{fontSize:22,color:PURPLE,fontWeight:"900",textAlign:"right",marginTop:5},hint:{fontSize:11,color:MUTED,lineHeight:19,textAlign:"right",marginTop:8},
   modalShade:{flex:1,backgroundColor:"rgba(25,15,35,0.55)",justifyContent:"flex-end"},modalBox:{backgroundColor:BG,borderTopLeftRadius:25,borderTopRightRadius:25,padding:20,maxHeight:"92%"},modalTitle:{fontSize:19,fontWeight:"900",color:INK,textAlign:"right",marginBottom:16},field:{marginBottom:12},fieldLabel:{fontSize:12,fontWeight:"800",color:INK,textAlign:"right",marginBottom:6},input:{backgroundColor:"#FFF",borderRadius:12,padding:13,textAlign:"right",color:INK,borderWidth:1,borderColor:"#E8DFEE"},modalActions:{flexDirection:"row",gap:10,marginTop:14},cancelButton:{flex:1,padding:14,alignItems:"center",borderRadius:12,backgroundColor:"#EAE4EF"},cancelText:{color:INK,fontWeight:"800"},saveButton:{flex:1,padding:14,alignItems:"center",borderRadius:12,backgroundColor:PURPLE},chips:{flexDirection:"row",flexWrap:"wrap",gap:7,marginBottom:12},chip:{backgroundColor:"#FFF",padding:9,borderRadius:10,borderWidth:1,borderColor:"#E6DDEC"},chipOn:{backgroundColor:"#E9DDF4",borderColor:PURPLE},chipText:{fontSize:12,color:INK},
-  weekHeading:{flexDirection:"row",alignItems:"center",justifyContent:"space-between"},weekNav:{flexDirection:"row",gap:6},weekArrow:{width:34,height:34,borderRadius:10,backgroundColor:"#E9DDF4",alignItems:"center",justifyContent:"center"},weekArrowText:{fontSize:22,color:PURPLE,fontWeight:"900"},selectedDate:{textAlign:"right",fontSize:13,fontWeight:"900",color:PURPLE,marginBottom:9},weekStrip:{gap:8,paddingBottom:12},dayCell:{width:76,minHeight:82,backgroundColor:"#FFF",borderRadius:14,borderWidth:1,borderColor:"#E8DFEE",alignItems:"center",justifyContent:"center",padding:8},dayCellOn:{backgroundColor:PURPLE,borderColor:PURPLE},dayName:{fontSize:11,color:MUTED,fontWeight:"800"},dayNumber:{fontSize:20,color:INK,fontWeight:"900",marginTop:3},dayMonth:{fontSize:10,color:MUTED,marginTop:2},dayTextOn:{color:"#FFF"},timeGrid:{flexDirection:"row",flexWrap:"wrap",gap:8,marginTop:5},timeCell:{width:"22%",minWidth:65,backgroundColor:"#FFF",borderRadius:11,borderWidth:1,borderColor:"#E8DFEE",paddingVertical:11,alignItems:"center"},timeCellOn:{backgroundColor:"#E9DDF4",borderColor:PURPLE,borderWidth:2},timeCellBusy:{backgroundColor:"#EEEAF0",borderColor:"#E5E0E8"},timeText:{fontSize:13,color:INK,fontWeight:"700"},timeTextOn:{color:PURPLE,fontWeight:"900"},timeTextBusy:{color:"#B6AEBB",textDecorationLine:"line-through"},dateHint:{fontSize:11,color:MUTED,textAlign:"right",marginTop:12}
+  dropdownButton:{backgroundColor:"#FFF",borderRadius:12,padding:14,borderWidth:1,borderColor:"#DCCCE9",flexDirection:"row",alignItems:"center",justifyContent:"space-between",marginBottom:8},dropdownValue:{fontSize:13,color:INK,fontWeight:"700"},dropdownArrow:{fontSize:18,color:PURPLE,fontWeight:"900"},dropdownList:{backgroundColor:"#FFF",borderRadius:12,borderWidth:1,borderColor:"#E8DFEE",marginBottom:14,overflow:"hidden"},dropdownOption:{paddingVertical:12,paddingHorizontal:14,borderBottomWidth:1,borderBottomColor:"#F0EAF4"},dropdownOptionOn:{backgroundColor:"#F0E7F7"},dropdownOptionText:{fontSize:13,color:INK,textAlign:"right"},dropdownOptionTextOn:{color:PURPLE,fontWeight:"900"},dropdownAdd:{padding:12,backgroundColor:"#F7F1FB",alignItems:"center"},dropdownAddText:{color:PURPLE,fontWeight:"900",fontSize:12},weekHeading:{flexDirection:"row",alignItems:"center",justifyContent:"space-between"},weekNav:{flexDirection:"row",gap:6},weekArrow:{width:34,height:34,borderRadius:10,backgroundColor:"#E9DDF4",alignItems:"center",justifyContent:"center"},weekArrowText:{fontSize:22,color:PURPLE,fontWeight:"900"},selectedDate:{textAlign:"right",fontSize:13,fontWeight:"900",color:PURPLE,marginBottom:9},weekStrip:{gap:8,paddingBottom:12},dayCell:{width:76,minHeight:82,backgroundColor:"#FFF",borderRadius:14,borderWidth:1,borderColor:"#E8DFEE",alignItems:"center",justifyContent:"center",padding:8},dayCellOn:{backgroundColor:PURPLE,borderColor:PURPLE},dayName:{fontSize:11,color:MUTED,fontWeight:"800"},dayNumber:{fontSize:20,color:INK,fontWeight:"900",marginTop:3},dayMonth:{fontSize:10,color:MUTED,marginTop:2},dayTextOn:{color:"#FFF"},timeGrid:{flexDirection:"row",flexWrap:"wrap",gap:8,marginTop:5},timeCell:{width:"22%",minWidth:65,backgroundColor:"#FFF",borderRadius:11,borderWidth:1,borderColor:"#E8DFEE",paddingVertical:11,alignItems:"center"},timeCellOn:{backgroundColor:"#E9DDF4",borderColor:PURPLE,borderWidth:2},timeCellBusy:{backgroundColor:"#EEEAF0",borderColor:"#E5E0E8"},timeText:{fontSize:13,color:INK,fontWeight:"700"},timeTextOn:{color:PURPLE,fontWeight:"900"},timeTextBusy:{color:"#B6AEBB",textDecorationLine:"line-through"},dateHint:{fontSize:11,color:MUTED,textAlign:"right",marginTop:12}
 });
