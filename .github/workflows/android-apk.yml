@@ -27,6 +27,8 @@ jobs:
           java-version: "17"
       - name: Install dependencies
         run: npm install
+      - name: Generate app icon
+        run: node -e "require('sharp')('assets/salon-icon.svg').resize(512,512).png().toFile('assets/salon-icon.png')"
       - name: TypeScript check
         run: npx tsc --noEmit
       - name: Generate Android project
