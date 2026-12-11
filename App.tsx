@@ -415,7 +415,7 @@ export default function App() {
       await Promise.all([SecureStore.setItemAsync("salon_activation_license",activationCode.trim()),SecureStore.setItemAsync("salon_profile_phone",activationPhone.trim())]);
       setSalonPhone(activationPhone.trim());setActivated(true);Alert.alert("فعال‌سازی موفق","برنامه برای این گوشی و مدیر فعال شد.");
     }}><Text style={s.primaryText}>فعال‌سازی برنامه</Text></TouchableOpacity>
-    <Text style={s.lockProfileText}>شناسه دستگاه: {deviceId.slice(0,16)}</Text>
+    <Text selectable style={s.lockProfileText}>شناسه دستگاه: {deviceId}</Text>
     <Text style={s.lockProfileText}>برای دریافت کد اختصاصی، شناسه دستگاه و شماره مدیر را به صادرکننده لایسنس بدهید.</Text>
   </SafeAreaView>;
   if (locked) return <SafeAreaView style={s.lockScreen}>
