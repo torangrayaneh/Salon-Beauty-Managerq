@@ -169,7 +169,8 @@ export default function App() {
       ]);
     } catch (e) { Alert.alert("خطا در بازیابی", String(e)); }
   }
-\n  const today = new Date().toISOString().slice(0,10);
+
+  const today = new Date().toISOString().slice(0,10);
   const todayAppointments = appointments.filter(a => a.date === today);
   const revenue = appointments.filter(a => a.status !== "لغو").reduce((sum,a) => sum + (a.price||0), 0);
 
