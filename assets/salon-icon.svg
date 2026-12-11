@@ -1,43 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
 <defs>
- <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#4B1478"/><stop offset=".55" stop-color="#1B1029"/><stop offset="1" stop-color="#7025A5"/></linearGradient>
- <linearGradient id="chrome" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff"/><stop offset=".25" stop-color="#BDBBCB"/><stop offset=".5" stop-color="#F9F5FF"/><stop offset=".75" stop-color="#938AA5"/><stop offset="1" stop-color="#fff"/></linearGradient>
- <linearGradient id="violet" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#F2D9FF"/><stop offset=".45" stop-color="#A85BE2"/><stop offset="1" stop-color="#4B176F"/></linearGradient>
- <radialGradient id="glow"><stop stop-color="#A94DDB" stop-opacity=".5"/><stop offset="1" stop-color="#321044" stop-opacity="0"/></radialGradient>
- <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="5"/></filter>
+ <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#12051f"/><stop offset=".52" stop-color="#5b168e"/><stop offset="1" stop-color="#1b082b"/></linearGradient>
+ <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff2bd"/><stop offset=".35" stop-color="#d6a94f"/><stop offset=".7" stop-color="#fff0b0"/><stop offset="1" stop-color="#9d6825"/></linearGradient>
+ <linearGradient id="hair" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f3e9ff"/><stop offset=".25" stop-color="#a64de2"/><stop offset=".55" stop-color="#45106e"/><stop offset=".78" stop-color="#d7c2f2"/><stop offset="1" stop-color="#57118c"/></linearGradient>
+ <linearGradient id="skin" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffe7d7"/><stop offset="1" stop-color="#d99b91"/></linearGradient>
+ <radialGradient id="glow"><stop stop-color="#b34bff" stop-opacity=".7"/><stop offset="1" stop-color="#6b1a9a" stop-opacity="0"/></radialGradient>
+ <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="16"/></filter>
 </defs>
-<rect width="512" height="512" rx="112" fill="url(#bg)"/>
-<circle cx="256" cy="250" r="210" fill="url(#glow)"/>
-<rect x="20" y="20" width="472" height="472" rx="100" fill="none" stroke="#C9BBD8" stroke-opacity=".75" stroke-width="5"/>
-<circle cx="256" cy="250" r="190" fill="none" stroke="url(#chrome)" stroke-width="7"/>
-<circle cx="256" cy="250" r="177" fill="none" stroke="#A75DCC" stroke-opacity=".55" stroke-width="2"/>
-<!-- crown -->
-<path d="M178 133 L190 78 L224 113 L256 55 L288 113 L322 78 L334 133 Q256 157 178 133Z" fill="url(#chrome)" stroke="#fff" stroke-width="4" stroke-linejoin="round"/>
-<path d="M190 132 Q256 145 322 132" fill="none" stroke="#7B3AA1" stroke-width="5"/>
-<g fill="#fff" stroke="#BFA6D8" stroke-width="3"><circle cx="190" cy="78" r="9"/><circle cx="256" cy="55" r="11"/><circle cx="322" cy="78" r="9"/><circle cx="224" cy="113" r="6"/><circle cx="288" cy="113" r="6"/></g>
+<rect width="1024" height="1024" rx="220" fill="url(#bg)"/>
+<circle cx="510" cy="485" r="430" fill="url(#glow)"/>
+<rect x="28" y="28" width="968" height="968" rx="194" fill="none" stroke="url(#gold)" stroke-width="24"/>
+<rect x="54" y="54" width="916" height="916" rx="170" fill="none" stroke="#f4d995" stroke-opacity=".42" stroke-width="5"/>
+<circle cx="510" cy="510" r="350" fill="none" stroke="url(#gold)" stroke-width="17"/>
+<circle cx="510" cy="510" r="327" fill="none" stroke="#e5c57e" stroke-opacity=".45" stroke-width="4"/>
 <!-- flowing hair silhouette -->
-<path d="M145 220 Q111 145 184 126 Q251 91 317 127 Q389 165 373 255 Q364 303 397 356 Q359 420 286 405 Q215 438 150 381 Q104 340 128 280Z" fill="url(#violet)" stroke="url(#chrome)" stroke-width="7"/>
-<path d="M153 211 Q162 143 236 130 Q190 170 190 230 Q186 307 245 379 Q163 369 137 301" fill="none" stroke="url(#chrome)" stroke-width="18" stroke-linecap="round"/>
-<path d="M182 168 Q231 117 303 145 Q342 162 350 205 Q321 175 284 182 Q235 190 220 241" fill="none" stroke="#F7EFFF" stroke-width="12" stroke-linecap="round"/>
-<path d="M145 274 Q119 343 180 387 Q222 416 272 394" fill="none" stroke="#DCC9EF" stroke-width="13" stroke-linecap="round"/>
-<!-- face profile -->
-<path d="M238 157 Q293 137 329 180 Q351 205 344 239 Q339 258 322 270 L344 286 Q350 294 338 301 Q326 309 315 309 Q307 345 277 361 Q246 376 218 351 Q192 327 193 280 Q192 205 238 157Z" fill="#F4EAF7" stroke="#D8C9E6" stroke-width="5"/>
-<path d="M277 223 Q300 211 322 225" fill="none" stroke="#33223D" stroke-width="7" stroke-linecap="round"/>
-<path d="M278 236 Q299 251 321 237" fill="none" stroke="#3A2447" stroke-width="5" stroke-linecap="round"/>
-<path d="M319 270 Q332 274 339 269" fill="none" stroke="#7D3D9F" stroke-width="4" stroke-linecap="round"/>
-<path d="M309 305 Q326 315 339 304" fill="none" stroke="#A33BC1" stroke-width="7" stroke-linecap="round"/>
-<path d="M285 332 Q302 342 319 332" fill="none" stroke="#D18BD9" stroke-width="4" stroke-linecap="round"/>
+<path d="M240 825 C120 670 155 385 300 245 C410 135 655 140 760 280 C820 360 812 470 755 545 C700 620 730 725 835 830 C680 900 390 920 240 825Z" fill="url(#hair)" stroke="url(#gold)" stroke-width="13"/>
+<path d="M235 695 C155 495 260 250 460 205 C355 310 380 405 480 468 C355 540 345 680 440 820 C330 800 270 755 235 695Z" fill="#421064" stroke="#e9d6ff" stroke-width="9"/>
+<path d="M265 360 C380 185 605 175 735 300 C620 255 525 300 450 385 C385 460 320 490 245 470Z" fill="none" stroke="#f6eaff" stroke-width="26" stroke-linecap="round"/>
+<path d="M235 520 C365 400 390 310 540 260 C660 220 735 295 765 380" fill="none" stroke="#c77cff" stroke-width="20" stroke-linecap="round"/>
+<path d="M260 600 C365 520 425 470 520 430" fill="none" stroke="#f0dfff" stroke-width="15" stroke-linecap="round"/>
+<!-- neck and face profile -->
+<path d="M555 640 C560 720 530 770 485 812 L720 850 C680 775 690 720 730 665Z" fill="url(#skin)" stroke="#a96d72" stroke-width="7"/>
+<path d="M490 320 C555 245 690 270 735 365 C765 430 750 495 790 540 C808 560 780 575 750 582 C760 620 738 670 700 694 C645 728 555 680 515 620 C475 560 455 390 490 320Z" fill="url(#skin)" stroke="#7c4267" stroke-width="9"/>
+<!-- brow and eye -->
+<path d="M610 420 Q685 375 740 425" fill="none" stroke="#38152e" stroke-width="22" stroke-linecap="round"/>
+<path d="M622 465 Q683 495 737 462 Q697 530 642 500Z" fill="#32102e"/>
+<path d="M635 474 Q685 496 723 472" fill="none" stroke="#fff1ef" stroke-width="8" stroke-linecap="round"/>
+<path d="M638 461 l-18 -24 M658 465 l-10 -30 M681 466 l-3 -31 M704 463 l5 -28" stroke="#28102a" stroke-width="9" stroke-linecap="round"/>
+<!-- nose and lips -->
+<path d="M756 500 Q782 530 764 552 Q751 561 735 554" fill="none" stroke="#b97570" stroke-width="9" stroke-linecap="round"/>
+<path d="M707 604 Q746 580 777 600 Q755 625 725 620 Q750 646 782 618 Q756 670 715 642 Q690 628 707 604Z" fill="#9f176d" stroke="#6c174e" stroke-width="7"/>
+<!-- crown -->
+<path d="M455 292 L475 185 L540 245 L590 145 L642 245 L710 185 L728 300 Q590 340 455 300Z" fill="url(#gold)" stroke="#fff0b8" stroke-width="11" stroke-linejoin="round"/>
+<circle cx="475" cy="182" r="18" fill="#fff4c9"/><circle cx="590" cy="140" r="20" fill="#fff4c9"/><circle cx="710" cy="182" r="18" fill="#fff4c9"/>
+<path d="M525 256 L548 218 L570 256Z M610 255 L635 218 L655 255Z" fill="#8c36c2" stroke="#fff1bd" stroke-width="7"/>
 <!-- earring -->
-<circle cx="231" cy="310" r="9" fill="url(#chrome)" stroke="#fff" stroke-width="3"/>
-<path d="M231 320 L231 339" stroke="#fff" stroke-width="4"/>
-<path d="M231 337 L218 351 L231 368 L244 351Z" fill="url(#chrome)" stroke="#fff" stroke-width="3"/>
-<!-- scissors and comb -->
-<g fill="none" stroke="url(#chrome)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
- <circle cx="367" cy="337" r="20"/><circle cx="414" cy="379" r="20"/>
- <path d="M382 350 L447 265 M400 364 L352 260"/>
- <path d="M407 260 L468 260 M412 272 L468 272 M417 284 L468 284 M422 296 L468 296 M427 308 L468 308 M432 320 L468 320"/>
-</g>
-<path d="M98 409 Q133 379 170 408 Q199 431 230 418" fill="none" stroke="url(#chrome)" stroke-width="8" stroke-linecap="round"/>
-<path d="M110 433 Q145 405 177 435" fill="none" stroke="url(#violet)" stroke-width="7" stroke-linecap="round"/>
-<g fill="#fff"><circle cx="99" cy="409" r="5"/><circle cx="110" cy="433" r="4"/></g>
+<path d="M568 615 L590 650 L568 685 L546 650Z" fill="#9d43d1" stroke="url(#gold)" stroke-width="9"/><circle cx="568" cy="650" r="10" fill="#fff4c8"/>
+<!-- lotus flourish -->
+<path d="M180 820 Q230 700 290 820 Q335 700 370 820 Q425 740 450 840 Q320 900 180 840Z" fill="#7420ad" stroke="url(#gold)" stroke-width="10"/>
+<path d="M205 840 Q300 770 420 850" fill="none" stroke="#e8c5ff" stroke-width="8"/>
+<!-- sparkle -->
+<path d="M820 245 L838 292 L885 310 L838 328 L820 375 L802 328 L755 310 L802 292Z" fill="#fff0bc"/>
+<circle cx="210" cy="280" r="12" fill="#fff0bc"/><circle cx="845" cy="710" r="10" fill="#fff0bc"/>
 </svg>
