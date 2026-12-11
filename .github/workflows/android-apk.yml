@@ -9,6 +9,7 @@ on:
       - "app.json"
       - "package.json"
       - ".github/workflows/android-apk.yml"
+      - "assets/**"
 
 jobs:
   build:
