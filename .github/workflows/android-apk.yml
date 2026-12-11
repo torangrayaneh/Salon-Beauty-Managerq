@@ -31,6 +31,11 @@ jobs:
         run: npx tsc --noEmit
       - name: Generate Android project
         run: npx expo prebuild --platform android --non-interactive
+      - name: Embed JavaScript bundle in debug APK
+        working-directory: android/app
+        run: |
+          grep -q '^react {' build.gradle
+          sed -i '/^react {/a\    debuggableVariants = []' build.gradle
       - name: Build APK
         working-directory: android
         run: |
