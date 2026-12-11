@@ -182,7 +182,7 @@ export default function App() {
   }
   function saveService() {
     if (!serviceTitle.trim() || !price || Number(price) < 0) return Alert.alert("اطلاعات ناقص", "نام خدمت و مبلغ را وارد کنید.");
-    db.runSync("INSERT INTO services (title,price,duration) VALUES (?,?,?)", serviceTitle.trim(), Number(price), Math.max(1, Number(duration)||60));
+    db.runSync("INSERT INTO services (title,price,duration) VALUES (?,?,?)", serviceTitle.trim(), parseAmount(price), Math.max(1, Number(duration)||60));
     clearForm(); setModal(null); refresh();
   }
   function saveAppointment() {
