@@ -291,7 +291,7 @@ export default function App() {
       const content=`<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>گزارش مدیریت سالن</title><style>body{font-family:Tahoma,Arial,sans-serif;direction:rtl;padding:24px;color:#271B35}h1{color:#6B3FA0}h2{margin-top:28px;color:#6B3FA0}table{border-collapse:collapse;width:100%;margin:12px 0 24px}th,td{border:1px solid #ddd;padding:8px;text-align:right}th{background:#eee5f5}tr:nth-child(even){background:#faf8fc}</style></head><body><h1>گزارش مدیریت سالن زیبایی</h1><p>تاریخ تهیه: ${escapeHtml(new Date().toLocaleDateString("fa-IR"))}</p>${table("مشخصات مشتریان",["شناسه","نام مشتری","تلفن","یادداشت"],customerRows)}${table("فهرست خدمات",["شناسه","عنوان خدمت","مبلغ","مدت"],serviceRows)}${table("سوابق نوبت‌ها و دریافتی",["مشتری","تلفن","خدمت","تاریخ","ساعت","وضعیت","مبلغ خدمت","دریافتی","مانده"],appointmentRows)}</body></html>`;
       const extension=format==="html"?"html":"xls";
       const uri=FileSystem.cacheDirectory+`salon-reports-${Date.now()}.${extension}`;
-      await FileSystem.writeAsStringAsync(uri,"\\uFEFF"+content,{encoding:FileSystem.EncodingType.UTF8});
+      await FileSystem.writeAsStringAsync(uri,"\uFEFF"+content,{encoding:FileSystem.EncodingType.UTF8});
       if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(uri,{mimeType:format==="html"?"text/html":"application/vnd.ms-excel",dialogTitle:format==="html"?"خروجی گزارش HTML":"خروجی گزارش Excel"});
       else Alert.alert("گزارش آماده شد","فایل در مسیر "+uri+" ذخیره شد.");
     } catch(e) { Alert.alert("خطا در تهیه گزارش",String(e)); }
