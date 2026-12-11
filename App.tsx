@@ -39,7 +39,16 @@ const INK = "#271B35";
 const MUTED = "#82778D";
 const DEFAULT_SERVICE_NAMES = ["کوتاهی مو","رنگ و مش","هایلایت","کراتین و احیا","براشینگ و شینیون","میکاپ","اصلاح و ابرو","کاشت و ترمیم ناخن","مانیکور و پدیکور","پاکسازی پوست","سایر خدمات"];
 const BG = "#F7F4FA";
-const money = (n: number) => new Intl.NumberFormat("fa-IR").format(n) + " تومان";
+const parseAmount = (value: string) => {
+  const normalized=value.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/,/g,"").trim();
+  const parsed=Number(normalized); return Number.isFinite(parsed)?parsed:0;
+};
+const formatAmountInput = (value: string) => {
+  const normalized=value.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/,/g,"").replace(/[^0-9.]/g,"");
+  const parts=normalized.split("."); const whole=(parts.shift()||"").replace(/\B(?=(\d{3})+(?!\d))/g,",");
+  return whole+(normalized.includes(".")?"."+parts.join("").slice(0,2):"");
+};
+const money = (n: number) => new Intl.NumberFormat("fa-IR",{maximumFractionDigits:2}).format(n) + " تومان";
 const localISO = (d: Date) => {
   const y=d.getFullYear(), m=String(d.getMonth()+1).padStart(2,"0"), day=String(d.getDate()).padStart(2,"0");
   return y+"-"+m+"-"+day;
@@ -73,7 +82,8 @@ export default function App() {
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [modal, setModal] = useState<"customer"|"service"|"appointment"|"payment"|null>(null);
   const [paymentAppointment, setPaymentAppointment] = useState<Appointment|null>(null);
-  const [completedAt, setCompletedAt] = useState("");
+  const [completedHour, setCompletedHour] = useState("10");
+  const [completedMinute, setCompletedMinute] = useState("00");
   const [paymentAmount, setPaymentAmount] = useState("0");
   const [paymentMethod, setPaymentMethod] = useState("نقدی");
   const [name, setName] = useState("");
@@ -89,6 +99,8 @@ export default function App() {
   const [serviceDropdownOpen, setServiceDropdownOpen] = useState(false);
   const [date, setDate] = useState(localISO(new Date()));
   const [time, setTime] = useState("10:00");
+  const [liveNow, setLiveNow] = useState(new Date());
+  useEffect(()=>{const timer=setInterval(()=>setLiveNow(new Date()),1000);return ()=>clearInterval(timer);},[]);
   const [weekOffset, setWeekOffset] = useState(0);
   const weekDates = useMemo(() => weekFromSaturday(new Date(),weekOffset), [weekOffset]);
   const timeSlots = useMemo(() => Array.from({length:25},(_,i)=>{const n=540+i*30;return String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");}).filter(t=>t<="21:00"), []);
@@ -185,14 +197,18 @@ export default function App() {
   }
   function openPayment(a: Appointment) {
     setPaymentAppointment(a);
-    setCompletedAt(a.completed_at || new Date().toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit"}));
+    const current=a.completed_at || new Date().toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
+    const [hour,minute]=current.split(":");
+    setCompletedHour(String(Math.min(23,Math.max(0,Number(hour)||0))).padStart(2,"0"));
+    setCompletedMinute(String(Math.floor((Math.min(59,Math.max(0,Number(minute)||0)))/5)*5).padStart(2,"0"));
     setPaymentAmount("0"); setPaymentMethod("نقدی"); setModal("payment");
   }
   function savePayment() {
     if (!paymentAppointment) return;
-    const amount=Math.max(0,Math.round(Number(paymentAmount)||0));
+    const amount=Math.max(0,parseAmount(paymentAmount));
     if (amount>0) db.runSync("INSERT INTO payments (appointment_id,amount,method,paid_at) VALUES (?,?,?,?)",paymentAppointment.id,amount,paymentMethod,new Date().toISOString());
-    db.runSync("UPDATE appointments SET completed_at=?, status=? WHERE id=?",completedAt.trim(),"انجام‌شده",paymentAppointment.id);
+    const completedAt=completedHour+":"+completedMinute;
+    db.runSync("UPDATE appointments SET completed_at=?, status=? WHERE id=?",completedAt,"انجام‌شده",paymentAppointment.id);
     setModal(null); setPaymentAppointment(null); refresh();
     Alert.alert("ثبت شد",amount>0?"دریافتی مشتری ثبت شد. مانده بدهی به‌روزرسانی شد.":"اتمام کار ثبت شد؛ مبلغ پرداخت‌نشده در فهرست بدهکاران باقی ماند.");
   }
@@ -298,10 +314,10 @@ export default function App() {
 
   return <SafeAreaView style={s.safe}>
     <StatusBar barStyle="dark-content" backgroundColor={BG} />
-    <View style={s.header}><View><Text style={s.eyebrow}>SALON MANAGEMENT</Text><Text style={s.headerTitle}>{salonName || "مرکز مدیریت سالن"}</Text></View><TouchableOpacity style={s.avatar} onPress={() => setTab("settings")}><Image source={require("./assets/salon-icon.png")} style={s.headerLogo} resizeMode="contain" /></TouchableOpacity></View>
+    <View style={s.header}><View><Text style={s.eyebrow}>SALON MANAGEMENT</Text><Text style={s.headerTitle}>برنامه نوبت‌دهی و مدیریت سالن</Text></View><TouchableOpacity style={s.avatar} onPress={() => setTab("settings")}><Image source={require("./assets/salon-icon.png")} style={s.headerLogo} resizeMode="contain" /></TouchableOpacity></View>
     <ScrollView contentContainerStyle={s.content}>
       {tab === "home" && <>
-        <View style={s.hero}><Text style={s.heroSmall}>خوش آمدید</Text><Text style={s.heroTitle}>امروز سالن شما</Text><Text style={s.heroDate}>{new Date().toLocaleDateString("fa-IR", { weekday:"long", year:"numeric", month:"long", day:"numeric" })}</Text></View>
+        <View style={[s.hero,s.heroCentered]}><Text style={s.heroSmall}>خوش آمدید</Text><Text style={s.heroTitle}>نوبت‌های امروز</Text><Text style={s.heroDate}>{liveNow.toLocaleDateString("fa-IR", { weekday:"long", year:"numeric", month:"long", day:"numeric" })}  •  {liveNow.toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit",second:"2-digit"})}</Text></View>
         <View style={s.profileCard}>
           <Text style={s.profileTitle}>{salonName || "نام سالن ثبت نشده است"}</Text>
           {!!managerName && <Text style={s.profileLine}>مدیریت: {managerName}</Text>}
@@ -312,7 +328,7 @@ export default function App() {
         <View style={s.stats}><Stat label="مشتریان" value={customers.length}/><Stat label="نوبت امروز" value={todayAppointments.length}/><Stat label="خدمات" value={services.length}/></View>
         <Section title="برنامه امروز سالن"><View style={s.scheduleCard}><View style={s.scheduleHeader}><Text style={s.scheduleCount}>{todayAppointments.length.toLocaleString("fa-IR")} مشتری نوبت‌دار</Text><Text style={s.scheduleCaption}>زمان‌بندی از ۰۹:۰۰ تا ۲۱:۰۰</Text></View>{todayTimeline.map((segment,index)=>segment.kind==="busy"&&segment.appointment?<TouchableOpacity key={"busy-"+segment.appointment.id+"-"+index} style={s.scheduleRow} onPress={()=>setTab("appointments")}><View style={[s.scheduleStatus,s.scheduleBusy]}><Text style={s.scheduleStatusText}>اشغال</Text></View><View style={s.scheduleTimes}><Text style={s.scheduleTime}>{segment.start} تا {segment.end}</Text><Text style={s.scheduleCustomer}>{segment.appointment.customer_name} • {segment.appointment.service_title}</Text></View></TouchableOpacity>:<TouchableOpacity key={"free-"+index} style={s.scheduleRow} onPress={()=>{setDate(today);setTime(segment.start);setModal("appointment");}}><View style={[s.scheduleStatus,s.scheduleFree]}><Text style={s.scheduleStatusText}>آزاد</Text></View><View style={s.scheduleTimes}><Text style={s.scheduleTime}>{segment.start} تا {segment.end}</Text><Text style={s.scheduleCustomer}>برای ثبت نوبت لمس کنید</Text></View></TouchableOpacity>)}<View style={s.scheduleLegend}><Text style={s.legendBusy}>● اشغال‌شده</Text><Text style={s.legendFree}>● زمان آزاد</Text></View></View></Section>
         <Section title="دسترسی سریع"><View style={s.quickGrid}><Quick title="ثبت مشتری" icon="＋" onPress={() => setModal("customer")}/><Quick title="ثبت نوبت" icon="◷" onPress={() => setModal("appointment")}/><Quick title="تعریف خدمت" icon="✧" onPress={() => setModal("service")}/><Quick title="گزارش‌ها" icon="▤" onPress={() => setTab("reports")}/></View></Section>
-        <Section title="نوبت‌های امروز"><Text style={s.muted}>{todayAppointments.length ? "فهرست نوبت‌های امروز" : "هنوز نوبتی برای امروز ثبت نشده است."}</Text>{todayAppointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)} onPayment={()=>openPayment(a)}/>)}</Section>
+        <Section title={"نوبت‌های امروز – "+jalaliDate(today)}><Text style={s.muted}>{todayAppointments.length ? "فهرست نوبت‌های امروز" : "هنوز نوبتی برای امروز ثبت نشده است."}</Text>{todayAppointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)} onPayment={()=>openPayment(a)}/>)}</Section>
       </>}
       {tab === "customers" && <Section title="مشتریان"><TouchableOpacity style={s.addButton} onPress={() => setModal("customer")}><Text style={s.addText}>＋ افزودن مشتری</Text></TouchableOpacity>{customers.map(c => <View style={s.listCard} key={c.id}><Text style={s.cardTitle}>{c.name}</Text><Text style={s.muted}>{c.phone}</Text>{!!c.note && <Text style={s.muted}>{c.note}</Text>}</View>)}{!customers.length && <Empty text="هنوز مشتری ثبت نشده است."/>}</Section>}
       {tab === "services" && <Section title="خدمات سالن"><TouchableOpacity style={s.addButton} onPress={() => setModal("service")}><Text style={s.addText}>＋ افزودن خدمت</Text></TouchableOpacity>{services.map(v => <View style={s.listCard} key={v.id}><Text style={s.cardTitle}>{v.title}</Text><Text style={s.muted}>{money(v.price)}  •  {v.duration} دقیقه</Text></View>)}{!services.length && <Empty text="خدمتی ثبت نشده است."/>}</Section>}
@@ -338,8 +354,23 @@ export default function App() {
         <View style={s.modalBox}><Text style={s.modalTitle}>{modal==="customer" ? "ثبت مشتری جدید" : modal==="service" ? "تعریف نوع خدمات جدید" : modal==="payment" ? "اتمام کار و ثبت دریافتی" : "ثبت نوبت جدید"}</Text>
           <ScrollView keyboardShouldPersistTaps="handled">
             {modal==="customer" && <><Field label="نام مشتری" value={name} onChange={setName} placeholder="نام و نام خانوادگی"/><Field label="شماره موبایل" value={phone} onChange={setPhone} placeholder="09xxxxxxxxx" keyboard="phone-pad"/><Field label="یادداشت (اختیاری)" value={note} onChange={setNote} placeholder="توضیحات"/></>}
-            {modal==="service" && <><Field label="نام نوع خدمات" value={serviceTitle} onChange={setServiceTitle} placeholder="مثلاً کوتاهی مو"/><Field label="مبلغ (تومان)" value={price} onChange={setPrice} placeholder="مثلاً ۳۵۰۰۰۰" keyboard="numeric"/><Field label="مدت زمان (دقیقه)" value={duration} onChange={setDuration} placeholder="۶۰" keyboard="numeric"/></>}
-            {modal==="payment" && paymentAppointment && <><Text style={s.cardTitle}>{paymentAppointment.customer_name} • {paymentAppointment.service_title}</Text><Text style={s.muted}>مبلغ خدمت: {money(paymentAppointment.price||0)} | دریافتی قبلی: {money(paymentAppointment.paid_total||0)} | مانده: {money(Math.max(0,(paymentAppointment.price||0)-(paymentAppointment.paid_total||0)))}</Text><Field label="زمان اتمام کار" value={completedAt} onChange={setCompletedAt} placeholder="مثلاً ۱۴:۳۰"/><Field label="مبلغ دریافتی این نوبت (تومان؛ صفر برای پرداخت‌نشده)" value={paymentAmount} onChange={setPaymentAmount} placeholder="۰" keyboard="numeric"/><Text style={s.fieldLabel}>روش پرداخت</Text><View style={s.chips}>{["نقدی","انتقال همراه‌بانک","کارت‌خوان","واریز کارت‌به‌کارت","سایر"].map(m=><TouchableOpacity key={m} style={[s.chip,paymentMethod===m&&s.chipOn]} onPress={()=>setPaymentMethod(m)}><Text style={s.chipText}>{m}</Text></TouchableOpacity>)}</View><Text style={s.hint}>اگر مشتری پرداخت نکرد، مبلغ را صفر بگذارید. بعداً می‌توانید دریافت جدید ثبت کنید.</Text></>}
+            {modal==="service" && <><Field label="نام نوع خدمات" value={serviceTitle} onChange={setServiceTitle} placeholder="مثلاً کوتاهی مو"/><Field label="مبلغ (تومان)" value={price} onChange={v=>setPrice(formatAmountInput(v))} placeholder="مثلاً ۳۵۰,۰۰۰" keyboard="numeric"/><Field label="مدت زمان (دقیقه)" value={duration} onChange={setDuration} placeholder="۶۰" keyboard="numeric"/></>}
+            {modal==="payment" && paymentAppointment && <><Text style={s.cardTitle}>{paymentAppointment.customer_name} • {paymentAppointment.service_title}</Text><Text style={s.muted}>مبلغ خدمت: {money(paymentAppointment.price||0)} | دریافتی قبلی: {money(paymentAppointment.paid_total||0)} | مانده: {money(Math.max(0,(paymentAppointment.price||0)-(paymentAppointment.paid_total||0)))}</Text><Text style={s.fieldLabel}>زمان اتمام کار</Text>
+              <View style={s.timePickerRow}>
+                <View style={s.timePickerUnit}>
+                  <TouchableOpacity style={s.timeStep} onPress={()=>setCompletedMinute(v=>String((Number(v)+5)%60).padStart(2,"0"))}><Text style={s.timeStepText}>＋</Text></TouchableOpacity>
+                  <Text style={s.timePickerValue}>{completedMinute}</Text>
+                  <TouchableOpacity style={s.timeStep} onPress={()=>setCompletedMinute(v=>String((Number(v)+55)%60).padStart(2,"0"))}><Text style={s.timeStepText}>－</Text></TouchableOpacity>
+                  <Text style={s.timePickerLabel}>دقیقه</Text>
+                </View>
+                <Text style={s.timeColon}>:</Text>
+                <View style={s.timePickerUnit}>
+                  <TouchableOpacity style={s.timeStep} onPress={()=>setCompletedHour(v=>String((Number(v)+1)%24).padStart(2,"0"))}><Text style={s.timeStepText}>＋</Text></TouchableOpacity>
+                  <Text style={s.timePickerValue}>{completedHour}</Text>
+                  <TouchableOpacity style={s.timeStep} onPress={()=>setCompletedHour(v=>String((Number(v)+23)%24).padStart(2,"0"))}><Text style={s.timeStepText}>－</Text></TouchableOpacity>
+                  <Text style={s.timePickerLabel}>ساعت</Text>
+                </View>
+              </View><Field label="مبلغ دریافتی این نوبت (تومان؛ صفر برای پرداخت‌نشده)" value={paymentAmount} onChange={v=>setPaymentAmount(formatAmountInput(v))} placeholder="۰" keyboard="numeric"/><Text style={s.fieldLabel}>روش پرداخت</Text><View style={s.chips}>{["نقدی","انتقال همراه‌بانک","کارت‌خوان","واریز کارت‌به‌کارت","سایر"].map(m=><TouchableOpacity key={m} style={[s.chip,paymentMethod===m&&s.chipOn]} onPress={()=>setPaymentMethod(m)}><Text style={s.chipText}>{m}</Text></TouchableOpacity>)}</View><Text style={s.hint}>اگر مشتری پرداخت نکرد، مبلغ را صفر بگذارید. بعداً می‌توانید دریافت جدید ثبت کنید.</Text></>}
             {modal==="appointment" && <>
               <Text style={s.fieldLabel}>نام مشتری</Text>
               <TextInput style={s.input} value={appointmentCustomerQuery} onChangeText={v=>{setAppointmentCustomerQuery(v);setCustomerId("");}} placeholder="ابتدای نام مشتری را وارد کنید..." placeholderTextColor="#A79BAF" />
@@ -400,7 +431,11 @@ const s = StyleSheet.create({
   scheduleCard:{backgroundColor:"#FFF",borderRadius:18,padding:13,borderWidth:1,borderColor:"#E9DDF1"},scheduleHeader:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingBottom:10,marginBottom:5,borderBottomWidth:1,borderBottomColor:"#F0EAF4"},scheduleCount:{fontSize:13,fontWeight:"900",color:PURPLE},scheduleCaption:{fontSize:10,color:MUTED},scheduleRow:{flexDirection:"row",alignItems:"center",gap:10,paddingVertical:9,borderBottomWidth:1,borderBottomColor:"#F4F0F6"},scheduleStatus:{minWidth:62,paddingVertical:7,borderRadius:9,alignItems:"center"},scheduleBusy:{backgroundColor:"#FCE8E8"},scheduleFree:{backgroundColor:"#E5F4EA"},scheduleStatusText:{fontSize:11,fontWeight:"900",color:INK},scheduleTimes:{flex:1,alignItems:"flex-end"},scheduleTime:{fontSize:13,fontWeight:"900",color:INK},scheduleCustomer:{fontSize:11,color:MUTED,marginTop:3},scheduleLegend:{flexDirection:"row",justifyContent:"center",gap:20,paddingTop:10},legendBusy:{fontSize:11,color:"#B94B4B",fontWeight:"800"},legendFree:{fontSize:11,color:"#39845D",fontWeight:"800"},
   aboutHero:{backgroundColor:"#281637",borderRadius:24,padding:24,alignItems:"center",marginBottom:14,borderWidth:1,borderColor:"#C8A66A"},aboutLogo:{width:132,height:132,borderRadius:28,marginBottom:12},aboutTitle:{fontSize:22,fontWeight:"900",color:"#F4D58D",textAlign:"center"},aboutSubtitle:{fontSize:12,color:"#E8DDF0",marginTop:8},aboutVersion:{fontSize:11,color:"#D8B875",marginTop:10},aboutCard:{backgroundColor:"#FFF",borderRadius:18,padding:17,marginBottom:12,borderWidth:1,borderColor:"#E9DDF1"},aboutSectionTitle:{fontSize:16,fontWeight:"900",color:PURPLE,textAlign:"right",marginBottom:10},aboutBody:{fontSize:13,color:INK,lineHeight:25,textAlign:"right"},aboutRow:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingVertical:10,borderBottomWidth:1,borderBottomColor:"#F1ECF4"},aboutLabel:{fontSize:12,color:MUTED},aboutValue:{fontSize:13,color:INK,fontWeight:"800",textAlign:"right",flexShrink:1},aboutFooter:{fontSize:13,color:PURPLE,fontWeight:"900",textAlign:"center",marginVertical:18},
   reportCard:{backgroundColor:"#FFF",borderRadius:16,padding:17,marginBottom:10},debtText:{fontSize:12,color:"#B45353",fontWeight:"900",textAlign:"right",marginTop:7},paidText:{fontSize:12,color:"#39845D",fontWeight:"900",textAlign:"right",marginTop:7},cardActions:{flexDirection:"row",alignItems:"center",gap:8,flexWrap:"wrap"},paymentButton:{backgroundColor:"#E7F3EC",paddingHorizontal:13,paddingVertical:8,borderRadius:10,marginTop:10},paymentText:{color:"#34734F",fontSize:12,fontWeight:"800"},reportValue:{fontSize:22,color:PURPLE,fontWeight:"900",textAlign:"right",marginTop:5},hint:{fontSize:11,color:MUTED,lineHeight:19,textAlign:"right",marginTop:8},
-  daySummary:{backgroundColor:"#332344",borderRadius:13,padding:12,marginTop:8,marginBottom:8,flexDirection:"row",justifyContent:"space-between",alignItems:"center"},daySummaryTitle:{fontSize:12,color:"#FFF",fontWeight:"800"},daySummaryCount:{fontSize:12,color:"#F4D58D",fontWeight:"900"},daySegment:{flexDirection:"row",alignItems:"center",gap:10,paddingVertical:8,borderBottomWidth:1,borderBottomColor:"#EEE7F3"},daySegmentBadge:{minWidth:62,paddingVertical:7,borderRadius:9,alignItems:"center"},
+  daySummary:{backgroundColor:"#332344",borderRadius:13,padding:12,marginTop:8,marginBottom:8,flexDirection:"row",justifyContent:"space-between",alignItems:"center"},daySummaryTitle:{fontSize:12,color:"#FFF",fontWeight:"800"},daySummaryCount:{fontSize:12,color:"#F4D58D",fontWeight:"900"},daySegment:{flexDirection:"row",alignItems:"center",gap:10,paddingVertical:8,borderBottomWidth:1,borderBottomColor:"#EEE7F3"},
+  daySegmentBadge:{minWidth:62,paddingVertical:7,borderRadius:9,alignItems:"center"},
+  heroCentered:{alignItems:"center"},
+  timePickerRow:{backgroundColor:"#FFF",borderRadius:14,borderWidth:1,borderColor:"#E8DFEE",padding:10,flexDirection:"row",alignItems:"center",justifyContent:"center",gap:18,marginBottom:12},
+  timePickerUnit:{alignItems:"center",minWidth:72,gap:4},timeStep:{width:42,height:32,borderRadius:9,backgroundColor:"#F0E7F7",alignItems:"center",justifyContent:"center"},timeStepText:{fontSize:18,color:PURPLE,fontWeight:"900"},timePickerValue:{fontSize:24,fontWeight:"900",color:INK},timePickerLabel:{fontSize:11,color:MUTED},timeColon:{fontSize:24,fontWeight:"900",color:PURPLE},
   modalShade:{flex:1,backgroundColor:"rgba(25,15,35,0.55)",justifyContent:"flex-end"},modalBox:{backgroundColor:BG,borderTopLeftRadius:25,borderTopRightRadius:25,padding:20,maxHeight:"92%"},modalTitle:{fontSize:19,fontWeight:"900",color:INK,textAlign:"right",marginBottom:16},field:{marginBottom:12},fieldLabel:{fontSize:12,fontWeight:"800",color:INK,textAlign:"right",marginBottom:6},input:{backgroundColor:"#FFF",borderRadius:12,padding:13,textAlign:"right",color:INK,borderWidth:1,borderColor:"#E8DFEE"},modalActions:{flexDirection:"row",gap:10,marginTop:14},cancelButton:{flex:1,padding:14,alignItems:"center",borderRadius:12,backgroundColor:"#EAE4EF"},cancelText:{color:INK,fontWeight:"800"},saveButton:{flex:1,padding:14,alignItems:"center",borderRadius:12,backgroundColor:PURPLE},chips:{flexDirection:"row",flexWrap:"wrap",gap:7,marginBottom:12},chip:{backgroundColor:"#FFF",padding:9,borderRadius:10,borderWidth:1,borderColor:"#E6DDEC"},chipOn:{backgroundColor:"#E9DDF4",borderColor:PURPLE},chipText:{fontSize:12,color:INK},
   dropdownButton:{backgroundColor:"#FFF",borderRadius:12,padding:14,borderWidth:1,borderColor:"#DCCCE9",flexDirection:"row",alignItems:"center",justifyContent:"space-between",marginBottom:8},dropdownValue:{fontSize:13,color:INK,fontWeight:"700"},dropdownArrow:{fontSize:18,color:PURPLE,fontWeight:"900"},dropdownList:{backgroundColor:"#FFF",borderRadius:12,borderWidth:1,borderColor:"#E8DFEE",marginBottom:14,overflow:"hidden"},dropdownOption:{paddingVertical:12,paddingHorizontal:14,borderBottomWidth:1,borderBottomColor:"#F0EAF4"},dropdownOptionOn:{backgroundColor:"#F0E7F7"},dropdownOptionText:{fontSize:13,color:INK,textAlign:"right"},dropdownOptionTextOn:{color:PURPLE,fontWeight:"900"},dropdownAdd:{padding:12,backgroundColor:"#F7F1FB",alignItems:"center"},dropdownAddText:{color:PURPLE,fontWeight:"900",fontSize:12},weekHeading:{flexDirection:"row",alignItems:"center",justifyContent:"space-between"},weekNav:{flexDirection:"row",gap:6},weekArrow:{width:34,height:34,borderRadius:10,backgroundColor:"#E9DDF4",alignItems:"center",justifyContent:"center"},weekArrowText:{fontSize:22,color:PURPLE,fontWeight:"900"},selectedDate:{textAlign:"right",fontSize:13,fontWeight:"900",color:PURPLE,marginBottom:9},weekStrip:{gap:8,paddingBottom:12},dayCell:{width:76,minHeight:82,backgroundColor:"#FFF",borderRadius:14,borderWidth:1,borderColor:"#E8DFEE",alignItems:"center",justifyContent:"center",padding:8},dayCellOn:{backgroundColor:PURPLE,borderColor:PURPLE},dayName:{fontSize:11,color:MUTED,fontWeight:"800"},dayNumber:{fontSize:20,color:INK,fontWeight:"900",marginTop:3},dayMonth:{fontSize:10,color:MUTED,marginTop:2},dayTextOn:{color:"#FFF"},timeGrid:{flexDirection:"row",flexWrap:"wrap",gap:8,marginTop:5},timeCell:{width:"22%",minWidth:65,backgroundColor:"#FFF",borderRadius:11,borderWidth:1,borderColor:"#E8DFEE",paddingVertical:11,alignItems:"center"},timeCellOn:{backgroundColor:"#E9DDF4",borderColor:PURPLE,borderWidth:2},timeCellBusy:{backgroundColor:"#EEEAF0",borderColor:"#E5E0E8"},timeText:{fontSize:13,color:INK,fontWeight:"700"},timeTextOn:{color:PURPLE,fontWeight:"900"},timeTextBusy:{color:"#B6AEBB",textDecorationLine:"line-through"},dateHint:{fontSize:11,color:MUTED,textAlign:"right",marginTop:12}
 });
