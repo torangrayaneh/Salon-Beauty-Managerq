@@ -167,7 +167,7 @@ export default function App() {
       setSalonPhone(savedSalonPhone || "");
       setSalonAddress(savedSalonAddress || "");
       setActivationPhone(savedSalonPhone || "");
-      const stableDeviceId=savedDevice || Application.androidId || await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, String(Date.now())+"-"+String(Math.random())+"-"+Platform.OS);
+      const stableDeviceId=savedDevice || await Application.getAndroidId() || await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, String(Date.now())+"-"+String(Math.random())+"-"+Platform.OS);
       if(!savedDevice) await SecureStore.setItemAsync("salon_device_id",stableDeviceId);
       setDeviceId(stableDeviceId);
       const now=Date.now();
