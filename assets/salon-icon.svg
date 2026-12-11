@@ -1,45 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
 <defs>
- <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#12051f"/><stop offset=".52" stop-color="#5b168e"/><stop offset="1" stop-color="#1b082b"/></linearGradient>
- <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff2bd"/><stop offset=".35" stop-color="#d6a94f"/><stop offset=".7" stop-color="#fff0b0"/><stop offset="1" stop-color="#9d6825"/></linearGradient>
- <linearGradient id="hair" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f3e9ff"/><stop offset=".25" stop-color="#a64de2"/><stop offset=".55" stop-color="#45106e"/><stop offset=".78" stop-color="#d7c2f2"/><stop offset="1" stop-color="#57118c"/></linearGradient>
- <linearGradient id="skin" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffe7d7"/><stop offset="1" stop-color="#d99b91"/></linearGradient>
- <radialGradient id="glow"><stop stop-color="#b34bff" stop-opacity=".7"/><stop offset="1" stop-color="#6b1a9a" stop-opacity="0"/></radialGradient>
- <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="16"/></filter>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#241437"/><stop offset="1" stop-color="#563477"/></linearGradient>
+<linearGradient id="silver" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#FFFFFF"/><stop offset=".48" stop-color="#D9D2E2"/><stop offset="1" stop-color="#A99DB8"/></linearGradient>
+<linearGradient id="lilac" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#E8D7FF"/><stop offset="1" stop-color="#B99AD9"/></linearGradient>
 </defs>
-<rect width="1024" height="1024" rx="220" fill="url(#bg)"/>
-<circle cx="510" cy="485" r="430" fill="url(#glow)"/>
-<rect x="28" y="28" width="968" height="968" rx="194" fill="none" stroke="url(#gold)" stroke-width="24"/>
-<rect x="54" y="54" width="916" height="916" rx="170" fill="none" stroke="#f4d995" stroke-opacity=".42" stroke-width="5"/>
-<circle cx="510" cy="510" r="350" fill="none" stroke="url(#gold)" stroke-width="17"/>
-<circle cx="510" cy="510" r="327" fill="none" stroke="#e5c57e" stroke-opacity=".45" stroke-width="4"/>
-<!-- flowing hair silhouette -->
-<path d="M240 825 C120 670 155 385 300 245 C410 135 655 140 760 280 C820 360 812 470 755 545 C700 620 730 725 835 830 C680 900 390 920 240 825Z" fill="url(#hair)" stroke="url(#gold)" stroke-width="13"/>
-<path d="M235 695 C155 495 260 250 460 205 C355 310 380 405 480 468 C355 540 345 680 440 820 C330 800 270 755 235 695Z" fill="#421064" stroke="#e9d6ff" stroke-width="9"/>
-<path d="M265 360 C380 185 605 175 735 300 C620 255 525 300 450 385 C385 460 320 490 245 470Z" fill="none" stroke="#f6eaff" stroke-width="26" stroke-linecap="round"/>
-<path d="M235 520 C365 400 390 310 540 260 C660 220 735 295 765 380" fill="none" stroke="#c77cff" stroke-width="20" stroke-linecap="round"/>
-<path d="M260 600 C365 520 425 470 520 430" fill="none" stroke="#f0dfff" stroke-width="15" stroke-linecap="round"/>
-<!-- neck and face profile -->
-<path d="M555 640 C560 720 530 770 485 812 L720 850 C680 775 690 720 730 665Z" fill="url(#skin)" stroke="#a96d72" stroke-width="7"/>
-<path d="M490 320 C555 245 690 270 735 365 C765 430 750 495 790 540 C808 560 780 575 750 582 C760 620 738 670 700 694 C645 728 555 680 515 620 C475 560 455 390 490 320Z" fill="url(#skin)" stroke="#7c4267" stroke-width="9"/>
-<!-- brow and eye -->
-<path d="M610 420 Q685 375 740 425" fill="none" stroke="#38152e" stroke-width="22" stroke-linecap="round"/>
-<path d="M622 465 Q683 495 737 462 Q697 530 642 500Z" fill="#32102e"/>
-<path d="M635 474 Q685 496 723 472" fill="none" stroke="#fff1ef" stroke-width="8" stroke-linecap="round"/>
-<path d="M638 461 l-18 -24 M658 465 l-10 -30 M681 466 l-3 -31 M704 463 l5 -28" stroke="#28102a" stroke-width="9" stroke-linecap="round"/>
-<!-- nose and lips -->
-<path d="M756 500 Q782 530 764 552 Q751 561 735 554" fill="none" stroke="#b97570" stroke-width="9" stroke-linecap="round"/>
-<path d="M707 604 Q746 580 777 600 Q755 625 725 620 Q750 646 782 618 Q756 670 715 642 Q690 628 707 604Z" fill="#9f176d" stroke="#6c174e" stroke-width="7"/>
-<!-- crown -->
-<path d="M455 292 L475 185 L540 245 L590 145 L642 245 L710 185 L728 300 Q590 340 455 300Z" fill="url(#gold)" stroke="#fff0b8" stroke-width="11" stroke-linejoin="round"/>
-<circle cx="475" cy="182" r="18" fill="#fff4c9"/><circle cx="590" cy="140" r="20" fill="#fff4c9"/><circle cx="710" cy="182" r="18" fill="#fff4c9"/>
-<path d="M525 256 L548 218 L570 256Z M610 255 L635 218 L655 255Z" fill="#8c36c2" stroke="#fff1bd" stroke-width="7"/>
-<!-- earring -->
-<path d="M568 615 L590 650 L568 685 L546 650Z" fill="#9d43d1" stroke="url(#gold)" stroke-width="9"/><circle cx="568" cy="650" r="10" fill="#fff4c8"/>
-<!-- lotus flourish -->
-<path d="M180 820 Q230 700 290 820 Q335 700 370 820 Q425 740 450 840 Q320 900 180 840Z" fill="#7420ad" stroke="url(#gold)" stroke-width="10"/>
-<path d="M205 840 Q300 770 420 850" fill="none" stroke="#e8c5ff" stroke-width="8"/>
-<!-- sparkle -->
-<path d="M820 245 L838 292 L885 310 L838 328 L820 375 L802 328 L755 310 L802 292Z" fill="#fff0bc"/>
-<circle cx="210" cy="280" r="12" fill="#fff0bc"/><circle cx="845" cy="710" r="10" fill="#fff0bc"/>
+<rect width="1024" height="1024" rx="224" fill="url(#bg)"/>
+<rect x="42" y="42" width="940" height="940" rx="194" fill="none" stroke="#D9D2E2" stroke-opacity=".28" stroke-width="8"/>
+<circle cx="512" cy="490" r="322" fill="none" stroke="#D9D2E2" stroke-opacity=".18" stroke-width="8"/>
+<path d="M676 350c-48-76-127-113-232-113-129 0-214 65-214 163 0 91 68 132 207 158l105 20c81 16 117 42 117 88 0 58-63 96-162 96-106 0-187-43-236-126" fill="none" stroke="url(#silver)" stroke-width="54" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M512 184c-46 45-62 92-47 140 15-19 31-35 47-47 16 12 32 28 47 47 15-48-1-95-47-140Z" fill="url(#lilac)"/>
+<path d="M512 277c-65-14-111 7-137 62 52 3 97-18 137-62Z" fill="url(#lilac)" opacity=".9"/>
+<path d="M512 277c65-14 111 7 137 62-52 3-97-18-137-62Z" fill="url(#lilac)" opacity=".9"/>
+<circle cx="512" cy="280" r="13" fill="#FFFFFF"/>
+<path d="M342 792h340" stroke="#D9D2E2" stroke-opacity=".38" stroke-width="8" stroke-linecap="round"/>
 </svg>
