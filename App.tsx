@@ -10,6 +10,7 @@ import * as Crypto from "expo-crypto";
 import * as SMS from "expo-sms";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
+import * as DocumentPicker from "expo-document-picker";
 import CryptoJS from "crypto-js";
 
 type Customer = { id: number; name: string; phone: string; note: string };
@@ -136,7 +137,39 @@ export default function App() {
     } catch (e) { Alert.alert("خطا در پشتیبان‌گیری", String(e)); }
   }
 
-  const today = new Date().toISOString().slice(0,10);
+
+  async function restoreBackup() {
+    try {
+      const pass = await SecureStore.getItemAsync("salon_password_hash");
+      if (!pass) return Alert.alert("بازیابی", "ابتدا رمز اصلی را تنظیم کنید.");
+      const picked = await DocumentPicker.getDocumentAsync({ type: ["*/*"], copyToCacheDirectory: true });
+      if (picked.canceled || !picked.assets?.[0]) return;
+      const encrypted = await FileSystem.readAsStringAsync(picked.assets[0].uri);
+      const bytes = CryptoJS.AES.decrypt(encrypted, pass);
+      const plain = bytes.toString(CryptoJS.enc.Utf8);
+      if (!plain) throw new Error("رمزگشایی فایل ناموفق بود؛ فایل یا رمز پشتیبان معتبر نیست.");
+      const data = JSON.parse(plain) as { customers: Customer[]; services: Service[]; appointments: Appointment[] };
+      if (!Array.isArray(data.customers) || !Array.isArray(data.services) || !Array.isArray(data.appointments)) throw new Error("ساختار فایل پشتیبان معتبر نیست.");
+      Alert.alert("تأیید بازیابی", "اطلاعات فعلی با اطلاعات فایل پشتیبان جایگزین می‌شود. ادامه می‌دهید؟", [
+        { text: "انصراف", style: "cancel" },
+        { text: "بازیابی", style: "destructive", onPress: () => {
+          try {
+            db.withTransactionSync(() => {
+              db.runSync("DELETE FROM appointments");
+              db.runSync("DELETE FROM customers");
+              db.runSync("DELETE FROM services");
+              data.customers.forEach(c => db.runSync("INSERT INTO customers (id,name,phone,note) VALUES (?,?,?,?)", c.id,c.name,c.phone,c.note||""));
+              data.services.forEach(v => db.runSync("INSERT INTO services (id,title,price,duration) VALUES (?,?,?,?)", v.id,v.title,v.price,v.duration));
+              data.appointments.forEach(a => db.runSync("INSERT INTO appointments (id,customer_id,service_id,date,time,status) VALUES (?,?,?,?,?,?)", a.id,a.customer_id,a.service_id,a.date,a.time,a.status||"ثبت‌شده"));
+            });
+            refresh();
+            Alert.alert("بازیابی انجام شد", "اطلاعات پشتیبان با موفقیت بازیابی شد.");
+          } catch (e) { Alert.alert("خطا در بازیابی", String(e)); }
+        }}
+      ]);
+    } catch (e) { Alert.alert("خطا در بازیابی", String(e)); }
+  }
+\n  const today = new Date().toISOString().slice(0,10);
   const todayAppointments = appointments.filter(a => a.date === today);
   const revenue = appointments.filter(a => a.status !== "لغو").reduce((sum,a) => sum + (a.price||0), 0);
 
@@ -164,7 +197,7 @@ export default function App() {
       {tab === "services" && <Section title="خدمات سالن"><TouchableOpacity style={s.addButton} onPress={() => setModal("service")}><Text style={s.addText}>＋ افزودن خدمت</Text></TouchableOpacity>{services.map(v => <View style={s.listCard} key={v.id}><Text style={s.cardTitle}>{v.title}</Text><Text style={s.muted}>{money(v.price)}  •  {v.duration} دقیقه</Text></View>)}{!services.length && <Empty text="خدمتی ثبت نشده است."/>}</Section>}
       {tab === "appointments" && <Section title="مدیریت نوبت‌ها"><TouchableOpacity style={s.addButton} onPress={() => setModal("appointment")}><Text style={s.addText}>＋ ثبت نوبت جدید</Text></TouchableOpacity>{appointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)}/>)}{!appointments.length && <Empty text="هنوز نوبتی ثبت نشده است."/>}</Section>}
       {tab === "reports" && <Section title="گزارش‌های سالن"><View style={s.reportCard}><Text style={s.muted}>تعداد کل مشتریان</Text><Text style={s.reportValue}>{customers.length}</Text></View><View style={s.reportCard}><Text style={s.muted}>تعداد کل نوبت‌ها</Text><Text style={s.reportValue}>{appointments.length}</Text></View><View style={s.reportCard}><Text style={s.muted}>جمع مبلغ خدمات ثبت‌شده</Text><Text style={s.reportValue}>{money(revenue)}</Text></View><Text style={s.hint}>این گزارش بر اساس نوبت‌های ثبت‌شده محاسبه می‌شود و پرداخت واقعی را ثبت نمی‌کند.</Text></Section>}
-      {tab === "settings" && <Section title="تنظیمات و امنیت"><View style={s.listCard}><Text style={s.cardTitle}>ذخیره‌سازی آفلاین</Text><Text style={s.muted}>اطلاعات مشتریان، خدمات و نوبت‌ها روی همین گوشی نگهداری می‌شود.</Text></View><TouchableOpacity style={s.listCard} onPress={backup}><Text style={s.cardTitle}>پشتیبان‌گیری رمزگذاری‌شده</Text><Text style={s.muted}>ساخت فایل رمزگذاری‌شده با کلید مشتق‌شده از رمز اصلی و اشتراک‌گذاری آن</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={() => { setLocked(true); setTab("home"); }}><Text style={s.cardTitle}>قفل کردن برنامه</Text><Text style={s.muted}>برای خروج امن از محیط مدیریت</Text></TouchableOpacity><Text style={s.hint}>بازیابی فایل پشتیبان در نسخه بعدی تکمیل می‌شود.</Text></Section>}
+      {tab === "settings" && <Section title="تنظیمات و امنیت"><View style={s.listCard}><Text style={s.cardTitle}>ذخیره‌سازی آفلاین</Text><Text style={s.muted}>اطلاعات مشتریان، خدمات و نوبت‌ها روی همین گوشی نگهداری می‌شود.</Text></View><TouchableOpacity style={s.listCard} onPress={backup}><Text style={s.cardTitle}>پشتیبان‌گیری رمزگذاری‌شده</Text><Text style={s.muted}>ساخت فایل رمزگذاری‌شده و اشتراک‌گذاری آن</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={restoreBackup}><Text style={s.cardTitle}>بازیابی پشتیبان</Text><Text style={s.muted}>انتخاب فایل پشتیبان؛ اطلاعات فعلی پس از تأیید جایگزین می‌شود</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={() => { setLocked(true); setTab("home"); }}><Text style={s.cardTitle}>قفل کردن برنامه</Text><Text style={s.muted}>برای خروج امن از محیط مدیریت</Text></TouchableOpacity><Text style={s.hint}>بازیابی فایل پشتیبان در نسخه بعدی تکمیل می‌شود.</Text></Section>}
     </ScrollView>
     <View style={s.nav}>{(["home","customers","appointments","services","reports","settings"] as const).map((t,i) => <TouchableOpacity key={t} style={s.navItem} onPress={() => setTab(t)}><Text style={[s.navIcon, tab===t && s.navActive]}>{["⌂","♙","◷","✧","▤","⚙"][i]}</Text><Text style={[s.navLabel, tab===t && s.navActive]}>{["خانه","مشتری","نوبت","خدمات","گزارش","تنظیمات"][i]}</Text></TouchableOpacity>)}</View>
 
