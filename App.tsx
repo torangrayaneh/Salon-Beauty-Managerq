@@ -400,6 +400,7 @@ export default function App() {
   const revenue = appointments.reduce((sum,a) => sum + (a.paid_total||0), 0);
   const debtors = appointments.filter(a => a.status!=="لغو" && (a.price||0)>(a.paid_total||0));
 
+
   if (!ready) return <SafeAreaView style={s.center}><Text style={s.brand}>در حال آماده‌سازی سالن...</Text></SafeAreaView>;
   if (trialExpired && !activated) return <SafeAreaView style={s.lockScreen}>
     <StatusBar barStyle="light-content" />
