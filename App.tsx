@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Alert, KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView,
   StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View
@@ -23,6 +23,23 @@ const INK = "#271B35";
 const MUTED = "#82778D";
 const BG = "#F7F4FA";
 const money = (n: number) => new Intl.NumberFormat("fa-IR").format(n) + " تومان";
+const localISO = (d: Date) => {
+  const y=d.getFullYear(), m=String(d.getMonth()+1).padStart(2,"0"), day=String(d.getDate()).padStart(2,"0");
+  return y+"-"+m+"-"+day;
+};
+const jalaliDate = (iso: string, options: Intl.DateTimeFormatOptions = {day:"numeric",month:"long",year:"numeric"}) => {
+  const [y,m,d]=iso.split("-").map(Number);
+  return new Date(y,m-1,d).toLocaleDateString("fa-IR-u-ca-persian",options);
+};
+const weekdayFa = (iso: string) => {
+  const [y,m,d]=iso.split("-").map(Number);
+  return new Date(y,m-1,d).toLocaleDateString("fa-IR",{weekday:"long"});
+};
+const weekFromSaturday = (base: Date) => {
+  const start=new Date(base.getFullYear(),base.getMonth(),base.getDate());
+  start.setDate(start.getDate()-((start.getDay()+1)%7));
+  return Array.from({length:7},(_,i)=>{const d=new Date(start);d.setDate(start.getDate()+i);return localISO(d);});
+};
 
 export default function App() {
   const [ready, setReady] = useState(false);
@@ -42,8 +59,10 @@ export default function App() {
   const [duration, setDuration] = useState("60");
   const [customerId, setCustomerId] = useState("");
   const [serviceId, setServiceId] = useState("");
-  const [date, setDate] = useState(new Date().toISOString().slice(0,10));
+  const [date, setDate] = useState(localISO(new Date()));
   const [time, setTime] = useState("10:00");
+  const weekDates = useMemo(() => weekFromSaturday(new Date()), []);
+  const timeSlots = useMemo(() => Array.from({length:25},(_,i)=>{const n=540+i*30;return String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");}).filter(t=>t<="21:00"), []);
 
   useEffect(() => {
     (async () => {
@@ -170,7 +189,7 @@ export default function App() {
     } catch (e) { Alert.alert("خطا در بازیابی", String(e)); }
   }
 
-  const today = new Date().toISOString().slice(0,10);
+  const today = localISO(new Date());
   const todayAppointments = appointments.filter(a => a.date === today);
   const revenue = appointments.filter(a => a.status !== "لغو").reduce((sum,a) => sum + (a.price||0), 0);
 
@@ -208,7 +227,29 @@ export default function App() {
           <ScrollView keyboardShouldPersistTaps="handled">
             {modal==="customer" && <><Field label="نام مشتری" value={name} onChange={setName} placeholder="نام و نام خانوادگی"/><Field label="شماره موبایل" value={phone} onChange={setPhone} placeholder="09xxxxxxxxx" keyboard="phone-pad"/><Field label="یادداشت (اختیاری)" value={note} onChange={setNote} placeholder="توضیحات"/></>}
             {modal==="service" && <><Field label="نام خدمت" value={serviceTitle} onChange={setServiceTitle} placeholder="مثلاً کوتاهی مو"/><Field label="مبلغ (تومان)" value={price} onChange={setPrice} placeholder="مثلاً ۳۵۰۰۰۰" keyboard="numeric"/><Field label="مدت زمان (دقیقه)" value={duration} onChange={setDuration} placeholder="۶۰" keyboard="numeric"/></>}
-            {modal==="appointment" && <><Text style={s.fieldLabel}>انتخاب مشتری</Text><View style={s.chips}>{customers.map(c => <TouchableOpacity key={c.id} style={[s.chip, customerId===String(c.id)&&s.chipOn]} onPress={() => setCustomerId(String(c.id))}><Text style={s.chipText}>{c.name}</Text></TouchableOpacity>)}</View><Text style={s.fieldLabel}>انتخاب خدمت</Text><View style={s.chips}>{services.map(v => <TouchableOpacity key={v.id} style={[s.chip, serviceId===String(v.id)&&s.chipOn]} onPress={() => setServiceId(String(v.id))}><Text style={s.chipText}>{v.title}</Text></TouchableOpacity>)}</View><Field label="تاریخ (میلادی: YYYY-MM-DD)" value={date} onChange={setDate} placeholder="2026-12-11"/><Field label="ساعت" value={time} onChange={setTime} placeholder="10:30"/></>}
+            {modal==="appointment" && <>
+              <Text style={s.fieldLabel}>انتخاب مشتری</Text>
+              <View style={s.chips}>{customers.map(c => <TouchableOpacity key={c.id} style={[s.chip,customerId===String(c.id)&&s.chipOn]} onPress={()=>setCustomerId(String(c.id))}><Text style={s.chipText}>{c.name}</Text></TouchableOpacity>)}</View>
+              <Text style={s.fieldLabel}>انتخاب خدمت</Text>
+              <View style={s.chips}>{services.map(v => <TouchableOpacity key={v.id} style={[s.chip,serviceId===String(v.id)&&s.chipOn]} onPress={()=>setServiceId(String(v.id))}><Text style={s.chipText}>{v.title}</Text></TouchableOpacity>)}</View>
+              <Text style={s.fieldLabel}>انتخاب روز و تاریخ شمسی</Text>
+              <Text style={s.selectedDate}>{weekdayFa(date)}، {jalaliDate(date)}</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.weekStrip}>
+                {weekDates.map(day=><TouchableOpacity key={day} style={[s.dayCell,date===day&&s.dayCellOn]} onPress={()=>{setDate(day);setTime("");}}>
+                  <Text style={[s.dayName,date===day&&s.dayTextOn]}>{weekdayFa(day)}</Text>
+                  <Text style={[s.dayNumber,date===day&&s.dayTextOn]}>{jalaliDate(day,{day:"numeric"})}</Text>
+                  <Text style={[s.dayMonth,date===day&&s.dayTextOn]}>{jalaliDate(day,{month:"long"})}</Text>
+                </TouchableOpacity>)}
+              </ScrollView>
+              <Text style={s.fieldLabel}>انتخاب ساعت</Text>
+              <View style={s.timeGrid}>{timeSlots.map(slot=>{
+                const occupied=appointments.some(a=>a.date===date&&a.time===slot&&a.status!=="لغو");
+                return <TouchableOpacity key={slot} disabled={occupied} style={[s.timeCell,time===slot&&s.timeCellOn,occupied&&s.timeCellBusy]} onPress={()=>setTime(slot)}>
+                  <Text style={[s.timeText,time===slot&&s.timeTextOn,occupied&&s.timeTextBusy]}>{slot}</Text>
+                </TouchableOpacity>;
+              })}</View>
+              <Text style={s.dateHint}>تاریخ انتخاب‌شده: {jalaliDate(date)} • {time?"ساعت "+time:"هنوز ساعتی انتخاب نشده"}</Text>
+            </>}
           </ScrollView>
           <View style={s.modalActions}><TouchableOpacity style={s.cancelButton} onPress={() => setModal(null)}><Text style={s.cancelText}>انصراف</Text></TouchableOpacity><TouchableOpacity style={s.saveButton} onPress={modal==="customer" ? saveCustomer : modal==="service" ? saveService : saveAppointment}><Text style={s.primaryText}>ذخیره</Text></TouchableOpacity></View>
         </View>
@@ -222,7 +263,7 @@ function Section({title,children}:{title:string;children:React.ReactNode}) { ret
 function Quick({title,icon,onPress}:{title:string;icon:string;onPress:()=>void}) { return <TouchableOpacity style={s.quick} onPress={onPress}><Text style={s.quickIcon}>{icon}</Text><Text style={s.quickTitle}>{title}</Text></TouchableOpacity>; }
 function Empty({text}:{text:string}) { return <View style={s.empty}><Text style={s.muted}>{text}</Text></View>; }
 function Field({label,value,onChange,placeholder,keyboard}:{label:string;value:string;onChange:(v:string)=>void;placeholder:string;keyboard?:"numeric"|"phone-pad"}) { return <View style={s.field}><Text style={s.fieldLabel}>{label}</Text><TextInput style={s.input} value={value} onChangeText={onChange} placeholder={placeholder} keyboardType={keyboard||"default"} placeholderTextColor="#A79BAF"/></View>; }
-function AppointmentCard({item,onSms}:{item:Appointment;onSms:()=>void}) { return <View style={s.listCard}><View style={s.cardRow}><Text style={s.cardTitle}>{item.customer_name}</Text><Text style={s.timeTag}>{item.time}</Text></View><Text style={s.muted}>{item.service_title}  •  {item.date}</Text><Text style={s.muted}>{money(item.price||0)}  •  {item.phone}</Text><TouchableOpacity style={s.smsButton} onPress={onSms}><Text style={s.smsText}>ارسال پیامک یادآوری</Text></TouchableOpacity></View>; }
+function AppointmentCard({item,onSms}:{item:Appointment;onSms:()=>void}) { return <View style={s.listCard}><View style={s.cardRow}><Text style={s.cardTitle}>{item.customer_name}</Text><Text style={s.timeTag}>{item.time}</Text></View><Text style={s.muted}>{item.service_title}  •  {weekdayFa(item.date)}، {jalaliDate(item.date)}</Text><Text style={s.muted}>{money(item.price||0)}  •  {item.phone}</Text><TouchableOpacity style={s.smsButton} onPress={onSms}><Text style={s.smsText}>ارسال پیامک یادآوری</Text></TouchableOpacity></View>; }
 
 const s = StyleSheet.create({
   safe:{flex:1,backgroundColor:BG}, center:{flex:1,alignItems:"center",justifyContent:"center",backgroundColor:BG}, brand:{color:PURPLE,fontSize:18,fontWeight:"800"},
@@ -233,5 +274,6 @@ const s = StyleSheet.create({
   muted:{fontSize:12,color:MUTED,lineHeight:21,textAlign:"right"},listCard:{backgroundColor:"#FFF",padding:15,borderRadius:16,marginTop:10,borderWidth:1,borderColor:"#EEE7F3"},cardTitle:{fontSize:15,fontWeight:"800",color:INK,textAlign:"right"},cardRow:{flexDirection:"row",justifyContent:"space-between",alignItems:"center"},timeTag:{backgroundColor:"#F0E7F7",color:PURPLE,paddingHorizontal:10,paddingVertical:5,borderRadius:9,fontWeight:"800"},addButton:{backgroundColor:"#EDE2F5",padding:13,borderRadius:13,alignItems:"center"},addText:{color:PURPLE,fontWeight:"900"},smsButton:{alignSelf:"flex-start",backgroundColor:"#F0E7F7",paddingHorizontal:13,paddingVertical:8,borderRadius:10,marginTop:10},smsText:{color:PURPLE,fontSize:12,fontWeight:"800"},empty:{padding:25,alignItems:"center",backgroundColor:"#FFF",borderRadius:15,marginTop:10},
   nav:{flexDirection:"row",backgroundColor:"#FFF",paddingTop:10,paddingBottom:7,borderTopWidth:1,borderColor:"#EEE7F3"},navItem:{flex:1,alignItems:"center"},navIcon:{fontSize:19,color:"#A89CB2"},navLabel:{fontSize:9,color:"#A89CB2",marginTop:3},navActive:{color:PURPLE,fontWeight:"900"},
   reportCard:{backgroundColor:"#FFF",borderRadius:16,padding:17,marginBottom:10},reportValue:{fontSize:22,color:PURPLE,fontWeight:"900",textAlign:"right",marginTop:5},hint:{fontSize:11,color:MUTED,lineHeight:19,textAlign:"right",marginTop:8},
-  modalShade:{flex:1,backgroundColor:"rgba(25,15,35,0.55)",justifyContent:"flex-end"},modalBox:{backgroundColor:BG,borderTopLeftRadius:25,borderTopRightRadius:25,padding:20,maxHeight:"88%"},modalTitle:{fontSize:19,fontWeight:"900",color:INK,textAlign:"right",marginBottom:16},field:{marginBottom:12},fieldLabel:{fontSize:12,fontWeight:"800",color:INK,textAlign:"right",marginBottom:6},input:{backgroundColor:"#FFF",borderRadius:12,padding:13,textAlign:"right",color:INK,borderWidth:1,borderColor:"#E8DFEE"},modalActions:{flexDirection:"row",gap:10,marginTop:14},cancelButton:{flex:1,padding:14,alignItems:"center",borderRadius:12,backgroundColor:"#EAE4EF"},cancelText:{color:INK,fontWeight:"800"},saveButton:{flex:1,padding:14,alignItems:"center",borderRadius:12,backgroundColor:PURPLE},chips:{flexDirection:"row",flexWrap:"wrap",gap:7,marginBottom:12},chip:{backgroundColor:"#FFF",padding:9,borderRadius:10,borderWidth:1,borderColor:"#E6DDEC"},chipOn:{backgroundColor:"#E9DDF4",borderColor:PURPLE},chipText:{fontSize:12,color:INK}
+  modalShade:{flex:1,backgroundColor:"rgba(25,15,35,0.55)",justifyContent:"flex-end"},modalBox:{backgroundColor:BG,borderTopLeftRadius:25,borderTopRightRadius:25,padding:20,maxHeight:"92%"},modalTitle:{fontSize:19,fontWeight:"900",color:INK,textAlign:"right",marginBottom:16},field:{marginBottom:12},fieldLabel:{fontSize:12,fontWeight:"800",color:INK,textAlign:"right",marginBottom:6},input:{backgroundColor:"#FFF",borderRadius:12,padding:13,textAlign:"right",color:INK,borderWidth:1,borderColor:"#E8DFEE"},modalActions:{flexDirection:"row",gap:10,marginTop:14},cancelButton:{flex:1,padding:14,alignItems:"center",borderRadius:12,backgroundColor:"#EAE4EF"},cancelText:{color:INK,fontWeight:"800"},saveButton:{flex:1,padding:14,alignItems:"center",borderRadius:12,backgroundColor:PURPLE},chips:{flexDirection:"row",flexWrap:"wrap",gap:7,marginBottom:12},chip:{backgroundColor:"#FFF",padding:9,borderRadius:10,borderWidth:1,borderColor:"#E6DDEC"},chipOn:{backgroundColor:"#E9DDF4",borderColor:PURPLE},chipText:{fontSize:12,color:INK},
+  selectedDate:{textAlign:"right",fontSize:13,fontWeight:"900",color:PURPLE,marginBottom:9},weekStrip:{gap:8,paddingBottom:12},dayCell:{width:76,minHeight:82,backgroundColor:"#FFF",borderRadius:14,borderWidth:1,borderColor:"#E8DFEE",alignItems:"center",justifyContent:"center",padding:8},dayCellOn:{backgroundColor:PURPLE,borderColor:PURPLE},dayName:{fontSize:11,color:MUTED,fontWeight:"800"},dayNumber:{fontSize:20,color:INK,fontWeight:"900",marginTop:3},dayMonth:{fontSize:10,color:MUTED,marginTop:2},dayTextOn:{color:"#FFF"},timeGrid:{flexDirection:"row",flexWrap:"wrap",gap:8,marginTop:5},timeCell:{width:"22%",minWidth:65,backgroundColor:"#FFF",borderRadius:11,borderWidth:1,borderColor:"#E8DFEE",paddingVertical:11,alignItems:"center"},timeCellOn:{backgroundColor:"#E9DDF4",borderColor:PURPLE,borderWidth:2},timeCellBusy:{backgroundColor:"#EEEAF0",borderColor:"#E5E0E8"},timeText:{fontSize:13,color:INK,fontWeight:"700"},timeTextOn:{color:PURPLE,fontWeight:"900"},timeTextBusy:{color:"#B6AEBB",textDecorationLine:"line-through"},dateHint:{fontSize:11,color:MUTED,textAlign:"right",marginTop:12}
 });
