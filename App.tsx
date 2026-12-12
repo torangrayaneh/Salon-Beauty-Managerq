@@ -107,6 +107,28 @@ const jalaliDate = (iso: string, options: Intl.DateTimeFormatOptions = {day:"num
   const [y,m,d]=iso.split("-").map(Number);
   return new Date(y,m-1,d).toLocaleDateString("fa-IR-u-ca-persian",options);
 };
+const jalaliToday = () => {
+  const now=localISO(new Date());
+  return jalaliDate(now,{year:"numeric",month:"2-digit",day:"2-digit"}).replace(/\u200f/g,"").replace(/\u200e/g,"").replace(/-/g,"/");
+};
+const jalaliToGregorianISO = (input: string): string | null => {
+  const normalized=input.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).trim();
+  const match=normalized.match(/^(\d{4})[\/.-](\d{1,2})[\/.-](\d{1,2})$/);
+  if(!match) return null;
+  const jy=Number(match[1]), jm=Number(match[2]), jd=Number(match[3]);
+  if(jm<1||jm>12||jd<1||jd>31) return null;
+  const formatter=new Intl.DateTimeFormat("en-US-u-ca-persian-nu-latn",{year:"numeric",month:"numeric",day:"numeric",timeZone:"UTC"});
+  const start=Date.UTC(jy+621,0,1), end=Date.UTC(jy+623,0,1);
+  for(let stamp=start;stamp<end;stamp+=86400000){
+    const parts=formatter.formatToParts(new Date(stamp));
+    const value=(key:string)=>Number(parts.find(p=>p.type===key)?.value);
+    if(value("year")===jy&&value("month")===jm&&value("day")===jd){
+      const d=new Date(stamp);
+      return d.getUTCFullYear()+"-"+String(d.getUTCMonth()+1).padStart(2,"0")+"-"+String(d.getUTCDate()).padStart(2,"0");
+    }
+  }
+  return null;
+};
 const weekdayFa = (iso: string) => {
   const [y,m,d]=iso.split("-").map(Number);
   return new Date(y,m-1,d).toLocaleDateString("fa-IR",{weekday:"long"});
@@ -142,7 +164,7 @@ export default function App() {
   const [expenseCategories, setExpenseCategories] = useState<string[]>(DEFAULT_EXPENSE_TITLES);
   const [expenseTitle, setExpenseTitle] = useState("");
   const [expenseAmount, setExpenseAmount] = useState("");
-  const [expenseDate, setExpenseDate] = useState(localISO(new Date()));
+  const [expenseDate, setExpenseDate] = useState(jalaliToday());
   const [expenseNote, setExpenseNote] = useState("");
   const [expenseDropdownOpen, setExpenseDropdownOpen] = useState(false);
   const [editExpenseId, setEditExpenseId] = useState<number|null>(null);
@@ -367,11 +389,12 @@ export default function App() {
     const title=expenseTitle.trim(); const amount=parseAmount(expenseAmount);
     if(!title) return Alert.alert("عنوان هزینه","عنوان هزینه را انتخاب یا وارد کنید.");
     if(amount<=0) return Alert.alert("مبلغ نامعتبر","مبلغ هزینه باید بیشتر از صفر باشد.");
-    if(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(expenseDate)) return Alert.alert("تاریخ نامعتبر","تاریخ را به شکل سال-ماه-روز وارد کنید.");
-    db.withTransactionSync(()=>{db.runSync("INSERT OR IGNORE INTO expense_categories (title) VALUES (?)",title);if(editExpenseId!==null) db.runSync("UPDATE expenses SET title=?,amount=?,date=?,note=? WHERE id=?",title,amount,expenseDate,expenseNote.trim(),editExpenseId);else db.runSync("INSERT INTO expenses (title,amount,date,note) VALUES (?,?,?,?)",title,amount,expenseDate,expenseNote.trim());});
-    setExpenseTitle("");setExpenseAmount("");setExpenseDate(localISO(new Date()));setExpenseNote("");setExpenseDropdownOpen(false);setEditExpenseId(null);setModal(null);refresh();
+    const gregorianDate=jalaliToGregorianISO(expenseDate);
+    if(!gregorianDate) return Alert.alert("تاریخ نامعتبر","تاریخ شمسی را به شکل ۱۴۰۵/۰۹/۲۱ وارد کنید.");
+    db.withTransactionSync(()=>{db.runSync("INSERT OR IGNORE INTO expense_categories (title) VALUES (?)",title);if(editExpenseId!==null) db.runSync("UPDATE expenses SET title=?,amount=?,date=?,note=? WHERE id=?",title,amount,gregorianDate,expenseNote.trim(),editExpenseId);else db.runSync("INSERT INTO expenses (title,amount,date,note) VALUES (?,?,?,?)",title,amount,gregorianDate,expenseNote.trim());});
+    setExpenseTitle("");setExpenseAmount("");setExpenseDate(jalaliToday());setExpenseNote("");setExpenseDropdownOpen(false);setEditExpenseId(null);setModal(null);refresh();
   }
-  function editExpense(item:Expense){setEditExpenseId(item.id);setExpenseTitle(item.title);setExpenseAmount(formatAmountInput(String(item.amount)));setExpenseDate(item.date);setExpenseNote(item.note||"");setExpenseDropdownOpen(false);setModal("expense");}
+  function editExpense(item:Expense){setEditExpenseId(item.id);setExpenseTitle(item.title);setExpenseAmount(formatAmountInput(String(item.amount)));setExpenseDate(jalaliDate(item.date,{year:"numeric",month:"2-digit",day:"2-digit"}).replace(/\u200f/g,"").replace(/\u200e/g,"").replace(/-/g,"/"));setExpenseNote(item.note||"");setExpenseDropdownOpen(false);setModal("expense");}
   function deleteExpense(item:Expense){Alert.alert("حذف هزینه","هزینه «"+item.title+"» حذف شود؟",[{text:"انصراف",style:"cancel"},{text:"حذف",style:"destructive",onPress:()=>{db.runSync("DELETE FROM expenses WHERE id=?",item.id);refresh();}}]);}
 
   function clearForm() {
