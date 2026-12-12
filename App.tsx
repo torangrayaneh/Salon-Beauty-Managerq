@@ -6,6 +6,7 @@ import {
 import * as SQLite from "expo-sqlite";
 import * as Application from "expo-application";
 import nacl from "tweetnacl";
+import { KJUR, KEYUTIL } from "jsrsasign";
 import * as LocalAuthentication from "expo-local-authentication";
 import * as SecureStore from "expo-secure-store";
 import * as Crypto from "expo-crypto";
@@ -43,20 +44,47 @@ const INK = "#271B35";
 const MUTED = "#82778D";
 const DEFAULT_SERVICE_NAMES = ["کوتاهی مو","رنگ و مش","هایلایت","کراتین و احیا","براشینگ و شینیون","میکاپ","اصلاح و ابرو","کاشت و ترمیم ناخن","مانیکور و پدیکور","پاکسازی پوست","سایر خدمات"];
 const BG = "#F0EAF6";
-const LICENSE_PUBLIC_KEY = "nUBJKOxHxuZJrHjlGvy/tt3UmcrA+A3NHSRzUmTg478=";
+const LEGACY_ED25519_PUBLIC_KEY = "nUBJKOxHxuZJrHjlGvy/tt3UmcrA+A3NHSRzUmTg478=";
+const LICENSE_RSA_PUBLIC_KEY_B64 = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAv6aFuZXVqr/pNEzU8iBms0e3DomGjE3HR/S1vRZoHmmmdANqbwi4AzmQ2JNtpSj/3XKimxFTIeMMBcj+5tfP51pWqdseStfjyhz55QKtnvcGSKtLHKmgswLQV8DwOtL5xEDF1/3y9a3fS6iEnbosK8GZMryyhyAx4asyq5Gn5xRIf5ovekl0U8lAkbSwpra8AELmyv6QGBNa1TDEtBSNoq4CVPTqdE2dqe6BCPjhmQvtwdrL/l7xuZdOgWquNTs390irPfnSQOgDGKaD2EeMrAlChB2d5/HoBHNmXN+gAXBg9+b+qJG2z+pVXRA0KrbiehK7IAEKIMu9Bb625WIdcMOcH8VQJrNTZMVFPB84YGj/YEOpQLUrTTJkbSkZJTg0E/ZWs7mWlAf4nn48p9YoPxj6MZu/HOUbSoT11ZRsDMnWw2mu5CjleyJJt2PXksJuwbR/7y0cqyDav5/ag2QJLpMyHi8SspXGJMU/RbxiW1IdATRaLxHjevgung1hk8mbAgMBAAE=";
 const TRIAL_LENGTH_MS = 10 * 24 * 60 * 60 * 1000;
 function verifySalonLicense(code: string, deviceId: string, phone: string) {
   try {
-    const parts=code.trim().split(".");
-    if(parts.length!==3 || parts[0]!=="SALON1") return false;
-    const payloadB64=parts[1].replace(/-/g,"+").replace(/_/g,"/");
-    const payload=JSON.parse(CryptoJS.enc.Utf8.stringify(CryptoJS.enc.Base64.parse(payloadB64)));
-    const bytes=(word: CryptoJS.lib.WordArray) => { const out=new Uint8Array(word.sigBytes); for(let i=0;i<word.sigBytes;i++) out[i]=(word.words[i>>>2] >>> (24-(i%4)*8)) & 255; return out; };
-    const message=new Uint8Array(parts[1].split("").map(ch=>ch.charCodeAt(0)));
-    const signature=bytes(CryptoJS.enc.Base64.parse(parts[2]));
-    const publicKey=bytes(CryptoJS.enc.Base64.parse(LICENSE_PUBLIC_KEY));
     const normalized=(v:string)=>v.replace(/[^0-9]/g,"");
-    return nacl.sign.detached.verify(message,signature,publicKey) && payload.deviceId===deviceId && normalized(payload.phone)===normalized(phone) && !!payload.owner;
+    // Backward compatibility: retain validation for any older SALON1 Ed25519 codes.
+    if (code.trim().startsWith("SALON1.")) {
+      const parts=code.trim().split(".");
+      if(parts.length!==3) return false;
+      const payloadB64=parts[1].replace(/-/g,"+").replace(/_/g,"/");
+      const payload=JSON.parse(CryptoJS.enc.Utf8.stringify(CryptoJS.enc.Base64.parse(payloadB64)));
+      const bytes=(word: CryptoJS.lib.WordArray) => { const out=new Uint8Array(word.sigBytes); for(let i=0;i<word.sigBytes;i++) out[i]=(word.words[i>>>2] >>> (24-(i%4)*8)) & 255; return out; };
+      const message=new Uint8Array(parts[1].split("").map(ch=>ch.charCodeAt(0)));
+      const signature=bytes(CryptoJS.enc.Base64.parse(parts[2]));
+      const publicKey=bytes(CryptoJS.enc.Base64.parse(LEGACY_ED25519_PUBLIC_KEY));
+      return nacl.sign.detached.verify(message,signature,publicKey) && payload.deviceId===deviceId && normalized(payload.phone)===normalized(phone) && !!payload.owner;
+    }
+    // New SALON2 certificates use the same protected RSA key as the existing vault issuer.
+    const raw=code.trim();
+    if(!raw.startsWith("SALON2:")) return false;
+    const parts=raw.slice("SALON2:".length).split(".");
+    if(parts.length!==2 || !parts[0] || !parts[1]) return false;
+    const payloadWord=CryptoJS.enc.Base64.parse(parts[0].replace(/-/g,"+").replace(/_/g,"/"));
+    const payloadText=CryptoJS.enc.Utf8.stringify(payloadWord);
+    const payload=JSON.parse(payloadText);
+    const signatureWord=CryptoJS.enc.Base64.parse(parts[1].replace(/-/g,"+").replace(/_/g,"/"));
+    const signatureHex=CryptoJS.enc.Hex.stringify(signatureWord);
+    const pem="-----BEGIN PUBLIC KEY-----\\n"+LICENSE_RSA_PUBLIC_KEY_B64.match(/.{1,64}/g)!.join("\\n")+"\\n-----END PUBLIC KEY-----";
+    const verifier=new KJUR.crypto.Signature({alg:"SHA256withRSA"});
+    verifier.init(KEYUTIL.getKey(pem));
+    verifier.updateString(payloadText);
+    const signatureValid=verifier.verify(signatureHex);
+    return signatureValid &&
+      payload.productId==="salon-beauty-manager" &&
+      payload.applicationId==="com.torangrayaneh.salonmanager" &&
+      payload.licenseType==="lifetime" && payload.maxDevices===1 &&
+      payload.deviceId===deviceId &&
+      normalized(payload.phone)===normalized(phone) &&
+      !!payload.owner && !!payload.licenseId &&
+      Number(payload.issuedAt)>0 && Number(payload.issuedAt)<=Date.now()+86400000;
   } catch { return false; }
 }
 const parseAmount = (value: string) => {
