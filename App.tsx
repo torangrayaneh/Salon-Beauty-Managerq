@@ -111,8 +111,9 @@ export default function App() {
   const [modal, setModal] = useState<"customer"|"service"|"appointment"|"payment"|null>(null);
   const [editCustomerId, setEditCustomerId] = useState<number|null>(null);
   const [editServiceId, setEditServiceId] = useState<number|null>(null);
+  const [editAppointmentId, setEditAppointmentId] = useState<number|null>(null);
   const [paymentAppointment, setPaymentAppointment] = useState<Appointment|null>(null);
-  useEffect(()=>{if(modal==="appointment"){setDate(localISO(new Date()));setWeekOffset(0);}},[modal]);
+  useEffect(()=>{if(modal==="appointment" && editAppointmentId===null){setDate(localISO(new Date()));setWeekOffset(0);}},[modal,editAppointmentId]);
   const [completedHour, setCompletedHour] = useState("10");
   const [completedMinute, setCompletedMinute] = useState("00");
   const [paymentAmount, setPaymentAmount] = useState("0");
@@ -274,11 +275,33 @@ export default function App() {
     if (!customerId || !serviceId || !date.trim() || !time.trim()) return Alert.alert("اطلاعات ناقص", "مشتری، نوع خدمات، تاریخ و ساعت را انتخاب کنید.");
     const selectedDuration=Math.max(30,services.find(v=>String(v.id)===serviceId)?.duration||60);
     const start=toMinutes(time), end=start+selectedDuration;
-    const conflict=appointments.some(a=>a.date===date&&a.status!=="لغو"&&start<toMinutes(a.time)+Math.max(30,a.duration||60)&&end>toMinutes(a.time));
+    const conflict=appointments.some(a=>a.id!==editAppointmentId&&a.date===date&&a.status!=="لغو"&&start<toMinutes(a.time)+Math.max(30,a.duration||60)&&end>toMinutes(a.time));
     if(conflict) return Alert.alert("تداخل نوبت", "این بازه زمانی با نوبت دیگری تداخل دارد. لطفاً ساعت آزاد دیگری انتخاب کنید.");
+    if(editAppointmentId!==null){
+      db.runSync("UPDATE appointments SET customer_id=?,service_id=?,date=?,time=? WHERE id=?",Number(customerId),Number(serviceId),date.trim(),time.trim(),editAppointmentId);
+      clearForm(); setModal(null); refresh();
+      Alert.alert("ویرایش انجام شد","اطلاعات نوبت با موفقیت به‌روزرسانی شد.");
+      return;
+    }
     db.runSync("INSERT INTO appointments (customer_id,service_id,date,time) VALUES (?,?,?,?)", Number(customerId), Number(serviceId), date.trim(), time.trim());
     clearForm(); setModal(null); refresh();
     Alert.alert("نوبت ثبت شد", "برای ارسال پیامک، نوبت را از فهرست باز کنید.");
+  }
+  function editAppointment(a: Appointment) {
+    setEditAppointmentId(a.id); setEditCustomerId(null); setEditServiceId(null);
+    setCustomerId(String(a.customer_id)); setAppointmentCustomerQuery(a.customer_name||"");
+    setServiceId(String(a.service_id)); setDate(a.date); setTime(a.time);
+    const dayDiff=Math.floor((new Date(a.date+"T12:00:00").getTime()-new Date(localISO(new Date())+"T12:00:00").getTime())/(7*86400000));
+    setWeekOffset(dayDiff); setModal("appointment");
+  }
+  function deleteAppointment(a: Appointment) {
+    Alert.alert("حذف نوبت","نوبت «"+(a.customer_name||"مشتری")+"» در تاریخ "+jalaliDate(a.date)+" ساعت "+a.time+" حذف شود؟\nسوابق دریافتی مربوط به این نوبت نیز حذف خواهد شد.",[
+      {text:"انصراف",style:"cancel"},
+      {text:"حذف نوبت",style:"destructive",onPress:()=>{
+        db.withTransactionSync(()=>{db.runSync("DELETE FROM payments WHERE appointment_id=?",a.id);db.runSync("DELETE FROM appointments WHERE id=?",a.id);});
+        refresh(); Alert.alert("حذف شد","نوبت و سوابق مالی مرتبط با آن حذف شدند.");
+      }}
+    ]);
   }
   function openPayment(a: Appointment) {
     setPaymentAppointment(a);
@@ -300,7 +323,7 @@ export default function App() {
   function clearForm() {
     setName(""); setPhone(""); setNote(""); setServiceTitle(""); setPrice(""); setDuration("60");
     setCustomerId(""); setAppointmentCustomerQuery(""); setServiceId(""); setServiceDropdownOpen(false);
-    setEditCustomerId(null); setEditServiceId(null);
+    setEditCustomerId(null); setEditServiceId(null); setEditAppointmentId(null);
   }
   async function sendReminder(a: Appointment) {
     if (!a.phone) return;
@@ -453,11 +476,11 @@ export default function App() {
         <View style={s.stats}><Stat label="مشتریان" value={customers.length}/><Stat label="نوبت امروز" value={todayAppointments.length}/><Stat label="خدمات" value={services.length}/></View>
         <Section title="برنامه امروز سالن"><View style={s.scheduleCard}><View style={s.scheduleHeader}><Text style={s.scheduleCount}>{todayAppointments.length.toLocaleString("fa-IR")} مشتری نوبت‌دار</Text><Text style={s.scheduleCaption}>زمان‌بندی از ۰۷:۰۰ تا ۲۴:۰۰</Text></View>{todayTimeline.map((segment,index)=>segment.kind==="busy"&&segment.appointment?<TouchableOpacity key={"busy-"+segment.appointment.id+"-"+index} style={s.scheduleRow} onPress={()=>setTab("appointments")}><View style={[s.scheduleStatus,s.scheduleBusy]}><Text style={s.scheduleStatusText}>اشغال</Text></View><View style={s.scheduleTimes}><Text style={s.scheduleTime}>{segment.start} تا {segment.end}</Text><Text style={s.scheduleCustomer}>{segment.appointment.customer_name} • {segment.appointment.service_title}</Text></View></TouchableOpacity>:<TouchableOpacity key={"free-"+index} style={s.scheduleRow} onPress={()=>{setDate(today);setTime(segment.start);setModal("appointment");}}><View style={[s.scheduleStatus,s.scheduleFree]}><Text style={s.scheduleStatusText}>آزاد</Text></View><View style={s.scheduleTimes}><Text style={s.scheduleTime}>{segment.start} تا {segment.end}</Text><Text style={s.scheduleCustomer}>برای ثبت نوبت لمس کنید</Text></View></TouchableOpacity>)}<View style={s.scheduleLegend}><Text style={s.legendBusy}>● اشغال‌شده</Text><Text style={s.legendFree}>● زمان آزاد</Text></View></View></Section>
         <Section title="دسترسی سریع"><View style={s.quickGrid}><Quick title="ثبت مشتری" icon="＋" onPress={() => setModal("customer")}/><Quick title="ثبت نوبت" icon="◷" onPress={() => setModal("appointment")}/><Quick title="تعریف خدمت" icon="✧" onPress={() => setModal("service")}/><Quick title="گزارش‌ها" icon="▤" onPress={() => setTab("reports")}/></View></Section>
-        <Section title="فهرست نوبت‌های امروز"><Text style={s.muted}>{todayAppointments.length ? "فهرست نوبت‌های امروز" : "هنوز نوبتی برای امروز ثبت نشده است."}</Text>{todayAppointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)} onPayment={()=>openPayment(a)}/>)}</Section>
+        <Section title="فهرست نوبت‌های امروز"><Text style={s.muted}>{todayAppointments.length ? "فهرست نوبت‌های امروز" : "هنوز نوبتی برای امروز ثبت نشده است."}</Text>{todayAppointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)} onPayment={()=>openPayment(a)} onEdit={()=>editAppointment(a)} onDelete={()=>deleteAppointment(a)}/>)}</Section>
       </>}
       {tab === "customers" && <Section title="مشتریان"><TouchableOpacity style={s.addButton} onPress={() => setModal("customer")}><Text style={s.addText}>＋ افزودن مشتری</Text></TouchableOpacity>{customers.map(c => <View style={s.listCard} key={c.id}><Text style={s.cardTitle}>{c.name}</Text><Text style={s.muted}>{c.phone}</Text>{!!c.note && <Text style={s.muted}>{c.note}</Text>}<View style={s.cardActions}><TouchableOpacity style={s.editButton} onPress={()=>editCustomer(c)}><Text style={s.paymentText}>ویرایش</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={()=>deleteCustomer(c)}><Text style={s.deleteText}>حذف</Text></TouchableOpacity></View></View>)}{!customers.length && <Empty text="هنوز مشتری ثبت نشده است."/>}</Section>}
       {tab === "services" && <Section title="خدمات سالن"><TouchableOpacity style={s.addButton} onPress={() => setModal("service")}><Text style={s.addText}>＋ افزودن خدمت</Text></TouchableOpacity>{services.map(v => <View style={s.listCard} key={v.id}><Text style={s.cardTitle}>{v.title}</Text><Text style={s.muted}>{money(v.price)}  •  {v.duration} دقیقه</Text><View style={s.cardActions}><TouchableOpacity style={s.editButton} onPress={()=>editService(v)}><Text style={s.paymentText}>ویرایش</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={()=>deleteService(v)}><Text style={s.deleteText}>حذف</Text></TouchableOpacity></View></View>)}{!services.length && <Empty text="خدمتی ثبت نشده است."/>}</Section>}
-      {tab === "appointments" && <Section title="مدیریت نوبت‌ها"><TouchableOpacity style={s.addButton} onPress={() => setModal("appointment")}><Text style={s.addText}>＋ ثبت نوبت جدید</Text></TouchableOpacity>{appointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)} onPayment={()=>openPayment(a)}/>)} {!appointments.length && <Empty text="هنوز نوبتی ثبت نشده است."/>}</Section>}
+      {tab === "appointments" && <Section title="مدیریت نوبت‌ها"><TouchableOpacity style={s.addButton} onPress={() => setModal("appointment")}><Text style={s.addText}>＋ ثبت نوبت جدید</Text></TouchableOpacity>{appointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)} onPayment={()=>openPayment(a)} onEdit={()=>editAppointment(a)} onDelete={()=>deleteAppointment(a)}/>)} {!appointments.length && <Empty text="هنوز نوبتی ثبت نشده است."/>}</Section>}
       {tab === "reports" && <Section title="گزارش‌های سالن"><View style={s.cardActions}><TouchableOpacity style={s.exportButton} onPress={()=>exportReports("html")}><Text style={s.exportText}>خروجی HTML</Text></TouchableOpacity><TouchableOpacity style={s.exportButton} onPress={()=>exportReports("excel")}><Text style={s.exportText}>خروجی Excel</Text></TouchableOpacity></View><View style={s.reportCard}><Text style={s.muted}>تعداد کل مشتریان</Text><Text style={s.reportValue}>{customers.length}</Text></View><View style={s.reportCard}><Text style={s.muted}>تعداد کل نوبت‌ها</Text><Text style={s.reportValue}>{appointments.length}</Text></View><View style={s.reportCard}><Text style={s.muted}>تعداد بدهکاران</Text><Text style={s.reportValue}>{debtors.length}</Text></View><View style={s.reportCard}><Text style={s.muted}>جمع مانده بدهی مشتریان</Text><Text style={s.reportValue}>{money(debtors.reduce((sum,a)=>sum+Math.max(0,(a.price||0)-(a.paid_total||0)),0))}</Text></View><View style={s.reportCard}><Text style={s.muted}>جمع دریافتی واقعی</Text><Text style={s.reportValue}>{money(revenue)}</Text></View><Text style={s.hint}>فهرست بدهکاران؛ با ثبت دریافت بعدی، مانده به‌صورت خودکار محاسبه می‌شود.</Text>{debtors.map(a=><View key={a.id} style={s.listCard}><Text style={s.cardTitle}>{a.customer_name}</Text><Text style={s.muted}>{a.service_title} • مبلغ خدمت: {money(a.price||0)}</Text><Text style={s.debtText}>مانده بدهی: {money(Math.max(0,(a.price||0)-(a.paid_total||0)))}</Text><TouchableOpacity style={s.smsButton} onPress={()=>openPayment(a)}><Text style={s.smsText}>ثبت دریافت وجه</Text></TouchableOpacity></View>)}{!debtors.length&&<Empty text="در حال حاضر مشتری بدهکار وجود ندارد."/>}</Section>}
       {tab === "about" && <Section title="درباره ما"><View style={s.aboutHero}><Image source={require("./assets/salon-icon.png")} style={s.aboutLogo} resizeMode="contain"/><Text style={s.aboutTitle}>مدیریت سالن زیبایی</Text><Text style={s.aboutSubtitle}>همراه هوشمند مدیریت سالن شما</Text><Text style={s.aboutVersion}>نسخه ۱.۰.۰</Text></View><View style={s.aboutCard}><Text style={s.aboutSectionTitle}>معرفی برنامه</Text><Text style={s.aboutBody}>مدیریت سالن زیبایی، ابزاری برای سامان‌دهی نوبت‌ها، مشتریان، خدمات و امور مالی سالن است. با این برنامه می‌توانید زمان‌بندی روزانه را مدیریت کنید، پیامک یادآوری نوبت بفرستید، دریافتی‌ها و بدهی مشتریان را ثبت کنید و گزارش‌های خود را در هر زمان در دسترس داشته باشید.</Text></View><View style={s.aboutCard}><Text style={s.aboutSectionTitle}>اطلاعات سازنده</Text><View style={s.aboutRow}><Text style={s.aboutLabel}>شرکت سازنده</Text><Text style={s.aboutValue}>ترنج رایانه اسپادانا</Text></View><View style={s.aboutRow}><Text style={s.aboutLabel}>توسعه‌دهنده</Text><Text style={s.aboutValue}>کسری یاراحمدی</Text></View><View style={s.aboutRow}><Text style={s.aboutLabel}>تلفن تماس</Text><Text style={s.aboutValue}>۰۹۲۰۲۲۰۹۱۹۰</Text></View><View style={s.aboutRow}><Text style={s.aboutLabel}>نوع برنامه</Text><Text style={s.aboutValue}>مدیریت و نوبت‌دهی سالن زیبایی</Text></View><View style={s.aboutRow}><Text style={s.aboutLabel}>ذخیره اطلاعات</Text><Text style={s.aboutValue}>آفلاین روی دستگاه شما</Text></View></View><Text style={s.aboutFooter}>با ما زیباتر و منظم‌تر بدرخشید ✦</Text></Section>}
       {tab === "settings" && <Section title="تنظیمات و امنیت">
@@ -476,7 +499,7 @@ export default function App() {
 
     <Modal visible={!!modal} transparent animationType="slide" onRequestClose={() => setModal(null)}>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={s.modalShade}>
-        <View style={s.modalBox}><Text style={s.modalTitle}>{modal==="customer" ? (editCustomerId!==null?"ویرایش مشخصات مشتری":"ثبت مشتری جدید") : modal==="service" ? (editServiceId!==null?"ویرایش خدمت":"تعریف نوع خدمات جدید") : modal==="payment" ? "اتمام کار و ثبت دریافتی" : "ثبت نوبت جدید"}</Text>
+        <View style={s.modalBox}><Text style={s.modalTitle}>{modal==="customer" ? (editCustomerId!==null?"ویرایش مشخصات مشتری":"ثبت مشتری جدید") : modal==="service" ? (editServiceId!==null?"ویرایش خدمت":"تعریف نوع خدمات جدید") : modal==="payment" ? "اتمام کار و ثبت دریافتی" : editAppointmentId!==null ? "ویرایش نوبت" : "ثبت نوبت جدید"}</Text>
           <ScrollView keyboardShouldPersistTaps="handled">
             {modal==="customer" && <><Field label="نام مشتری" value={name} onChange={setName} placeholder="نام و نام خانوادگی"/><Field label="شماره موبایل" value={phone} onChange={setPhone} placeholder="09xxxxxxxxx" keyboard="phone-pad"/><Field label="یادداشت (اختیاری)" value={note} onChange={setNote} placeholder="توضیحات"/></>}
             {modal==="service" && <><Field label="نام نوع خدمات" value={serviceTitle} onChange={setServiceTitle} placeholder="مثلاً کوتاهی مو"/><Field label="مبلغ (تومان)" value={price} onChange={v=>setPrice(formatAmountInput(v))} placeholder="مثلاً ۳۵۰,۰۰۰" keyboard="decimal-pad"/><Field label="مدت زمان (دقیقه)" value={duration} onChange={setDuration} placeholder="۶۰" keyboard="numeric"/></>}
@@ -530,7 +553,7 @@ export default function App() {
               <Text style={s.dateHint}>تاریخ انتخاب‌شده: {jalaliDate(date)} • {time?"ساعت "+time:"هنوز ساعتی انتخاب نشده"}</Text>
             </>}
           </ScrollView>
-          <View style={s.modalActions}><TouchableOpacity style={s.cancelButton} onPress={() => setModal(null)}><Text style={s.cancelText}>انصراف</Text></TouchableOpacity><TouchableOpacity style={s.saveButton} onPress={modal==="customer" ? saveCustomer : modal==="service" ? saveService : modal==="payment" ? savePayment : saveAppointment}><Text style={s.primaryText}>{modal==="payment" ? "ثبت اتمام کار و دریافتی" : (editCustomerId!==null||editServiceId!==null)?"ثبت تغییرات":"ذخیره"}</Text></TouchableOpacity></View>
+          <View style={s.modalActions}><TouchableOpacity style={s.cancelButton} onPress={() => setModal(null)}><Text style={s.cancelText}>انصراف</Text></TouchableOpacity><TouchableOpacity style={s.saveButton} onPress={modal==="customer" ? saveCustomer : modal==="service" ? saveService : modal==="payment" ? savePayment : saveAppointment}><Text style={s.primaryText}>{modal==="payment" ? "ثبت اتمام کار و دریافتی" : (editCustomerId!==null||editServiceId!==null||editAppointmentId!==null)?"ثبت تغییرات":"ذخیره"}</Text></TouchableOpacity></View>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -542,7 +565,7 @@ function Section({title,children}:{title:string;children:React.ReactNode}) { ret
 function Quick({title,icon,onPress}:{title:string;icon:string;onPress:()=>void}) { return <TouchableOpacity style={s.quick} onPress={onPress}><Text style={s.quickIcon}>{icon}</Text><Text style={s.quickTitle}>{title}</Text></TouchableOpacity>; }
 function Empty({text}:{text:string}) { return <View style={s.empty}><Text style={s.muted}>{text}</Text></View>; }
 function Field({label,value,onChange,placeholder,keyboard}:{label:string;value:string;onChange:(v:string)=>void;placeholder:string;keyboard?:"numeric"|"phone-pad"|"decimal-pad"}) { return <View style={s.field}><Text style={s.fieldLabel}>{label}</Text><TextInput style={s.input} value={value} onChangeText={onChange} placeholder={placeholder} keyboardType={keyboard||"default"} placeholderTextColor="#A79BAF"/></View>; }
-function AppointmentCard({item,onSms,onPayment}:{item:Appointment;onSms:()=>void;onPayment:()=>void}) { const balance=Math.max(0,(item.price||0)-(item.paid_total||0)); return <View style={s.listCard}><View style={s.cardRow}><Text style={s.cardTitle}>{item.customer_name}</Text><Text style={s.timeTag}>{item.time}</Text></View><Text style={s.muted}>{item.service_title} • {weekdayFa(item.date)}، {jalaliDate(item.date)}</Text><Text style={s.muted}>مبلغ خدمت: {money(item.price||0)} • {item.phone}</Text><Text style={s.muted}>اتمام کار: {item.completed_at||"ثبت نشده"} • دریافتی: {money(item.paid_total||0)}</Text><Text style={balance>0?s.debtText:s.paidText}>{balance>0?"مانده بدهی: "+money(balance):"تسویه کامل"}</Text><View style={s.cardActions}><TouchableOpacity style={s.smsButton} onPress={onSms}><Text style={s.smsText}>ارسال پیامک</Text></TouchableOpacity><TouchableOpacity style={s.paymentButton} onPress={onPayment}><Text style={s.paymentText}>ثبت اتمام / دریافت</Text></TouchableOpacity></View></View>; }
+function AppointmentCard({item,onSms,onPayment,onEdit,onDelete}:{item:Appointment;onSms:()=>void;onPayment:()=>void;onEdit:()=>void;onDelete:()=>void}) { const balance=Math.max(0,(item.price||0)-(item.paid_total||0)); return <View style={s.listCard}><View style={s.cardRow}><Text style={s.cardTitle}>{item.customer_name}</Text><Text style={s.timeTag}>{item.time}</Text></View><Text style={s.muted}>{item.service_title} • {weekdayFa(item.date)}، {jalaliDate(item.date)}</Text><Text style={s.muted}>مبلغ خدمت: {money(item.price||0)} • {item.phone}</Text><Text style={s.muted}>اتمام کار: {item.completed_at||"ثبت نشده"} • دریافتی: {money(item.paid_total||0)}</Text><Text style={balance>0?s.debtText:s.paidText}>{balance>0?"مانده بدهی: "+money(balance):"تسویه کامل"}</Text><View style={s.cardActions}><TouchableOpacity style={s.smsButton} onPress={onSms}><Text style={s.smsText}>ارسال پیامک</Text></TouchableOpacity><TouchableOpacity style={s.paymentButton} onPress={onPayment}><Text style={s.paymentText}>ثبت اتمام / دریافت</Text></TouchableOpacity><TouchableOpacity style={s.editButton} onPress={onEdit}><Text style={s.paymentText}>ویرایش نوبت</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={onDelete}><Text style={s.deleteText}>حذف نوبت</Text></TouchableOpacity></View></View>; }
 
 const s = StyleSheet.create({
   safe:{flex:1,backgroundColor:BG}, center:{flex:1,alignItems:"center",justifyContent:"center",backgroundColor:BG}, brand:{color:PURPLE,fontSize:18,fontWeight:"800"},
