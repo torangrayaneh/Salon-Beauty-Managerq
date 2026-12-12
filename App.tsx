@@ -19,6 +19,7 @@ import CryptoJS from "crypto-js";
 type Customer = { id: number; name: string; phone: string; note: string };
 type Service = { id: number; title: string; price: number; duration: number };
 type Appointment = { id: number; customer_id: number; service_id: number; date: string; time: string; status: string; customer_name?: string; phone?: string; service_title?: string; price?: number; paid_total?: number; completed_at?: string; duration?: number };
+type Expense = { id: number; title: string; amount: number; date: string; note: string };
 type DaySegment = { kind: "free" | "busy"; start: string; end: string; appointment?: Appointment };
 const toMinutes = (time: string) => { const [h,m]=time.split(":").map(Number); return (h||0)*60+(m||0); };
 const fromMinutes = (minutes: number) => String(Math.floor(minutes/60)).padStart(2,"0")+":"+String(minutes%60).padStart(2,"0");
@@ -43,6 +44,7 @@ const PURPLE = "#6B3FA0";
 const INK = "#271B35";
 const MUTED = "#82778D";
 const DEFAULT_SERVICE_NAMES = ["کوتاهی مو","رنگ و مش","هایلایت","کراتین و احیا","براشینگ و شینیون","میکاپ","اصلاح و ابرو","کاشت و ترمیم ناخن","مانیکور و پدیکور","پاکسازی پوست","سایر خدمات"];
+const DEFAULT_EXPENSE_TITLES = ["اجاره سالن","شارژ ساختمان","آب","برق","گاز","اینترنت و تلفن","خرید مواد و لوازم مصرفی","تعمیرات و نگهداری","حقوق و دستمزد","تبلیغات","سایر هزینه‌ها"];
 const BG = "#F0EAF6";
 const LEGACY_ED25519_PUBLIC_KEY = "nUBJKOxHxuZJrHjlGvy/tt3UmcrA+A3NHSRzUmTg478=";
 const LICENSE_RSA_PUBLIC_KEY_B64 = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAv6aFuZXVqr/pNEzU8iBms0e3DomGjE3HR/S1vRZoHmmmdANqbwi4AzmQ2JNtpSj/3XKimxFTIeMMBcj+5tfP51pWqdseStfjyhz55QKtnvcGSKtLHKmgswLQV8DwOtL5xEDF1/3y9a3fS6iEnbosK8GZMryyhyAx4asyq5Gn5xRIf5ovekl0U8lAkbSwpra8AELmyv6QGBNa1TDEtBSNoq4CVPTqdE2dqe6BCPjhmQvtwdrL/l7xuZdOgWquNTs390irPfnSQOgDGKaD2EeMrAlChB2d5/HoBHNmXN+gAXBg9+b+qJG2z+pVXRA0KrbiehK7IAEKIMu9Bb625WIdcMOcH8VQJrNTZMVFPB84YGj/YEOpQLUrTTJkbSkZJTg0E/ZWs7mWlAf4nn48p9YoPxj6MZu/HOUbSoT11ZRsDMnWw2mu5CjleyJJt2PXksJuwbR/7y0cqyDav5/ag2QJLpMyHi8SspXGJMU/RbxiW1IdATRaLxHjevgung1hk8mbAgMBAAE=";
@@ -132,11 +134,19 @@ export default function App() {
   const [salonAddress, setSalonAddress] = useState("");
   const [hasPassword, setHasPassword] = useState(false);
   const [password, setPassword] = useState("");
-  const [tab, setTab] = useState<"home"|"customers"|"appointments"|"services"|"reports"|"settings"|"about">("home");
+  const [tab, setTab] = useState<"home"|"customers"|"appointments"|"services"|"reports"|"finance"|"settings"|"about">("home");
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
-  const [modal, setModal] = useState<"customer"|"service"|"appointment"|"payment"|null>(null);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [expenseCategories, setExpenseCategories] = useState<string[]>(DEFAULT_EXPENSE_TITLES);
+  const [expenseTitle, setExpenseTitle] = useState("");
+  const [expenseAmount, setExpenseAmount] = useState("");
+  const [expenseDate, setExpenseDate] = useState(localISO(new Date()));
+  const [expenseNote, setExpenseNote] = useState("");
+  const [expenseDropdownOpen, setExpenseDropdownOpen] = useState(false);
+  const [editExpenseId, setEditExpenseId] = useState<number|null>(null);
+  const [modal, setModal] = useState<"customer"|"service"|"appointment"|"payment"|"expense"|null>(null);
   const [editCustomerId, setEditCustomerId] = useState<number|null>(null);
   const [editServiceId, setEditServiceId] = useState<number|null>(null);
   const [editAppointmentId, setEditAppointmentId] = useState<number|null>(null);
@@ -173,9 +183,12 @@ export default function App() {
         CREATE TABLE IF NOT EXISTS services (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, price INTEGER NOT NULL, duration INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS appointments (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, service_id INTEGER NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, status TEXT DEFAULT 'ثبت‌شده');
         CREATE TABLE IF NOT EXISTS payments (id INTEGER PRIMARY KEY AUTOINCREMENT, appointment_id INTEGER NOT NULL, amount INTEGER NOT NULL, method TEXT NOT NULL, paid_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS expenses (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, amount INTEGER NOT NULL, date TEXT NOT NULL, note TEXT DEFAULT '');
+        CREATE TABLE IF NOT EXISTS expense_categories (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL COLLATE NOCASE UNIQUE);
       `);
       const appointmentColumns = db.getAllSync<{name:string}>("PRAGMA table_info(appointments)");
       if (!appointmentColumns.some(col=>col.name==="completed_at")) db.execSync("ALTER TABLE appointments ADD COLUMN completed_at TEXT DEFAULT ''");
+      DEFAULT_EXPENSE_TITLES.forEach(title=>db.runSync("INSERT OR IGNORE INTO expense_categories (title) VALUES (?)",title));
       const serviceCount = db.getFirstSync<{count:number}>("SELECT COUNT(*) AS count FROM services");
       if (!serviceCount?.count) {
         DEFAULT_SERVICE_NAMES.forEach(title => db.runSync("INSERT INTO services (title,price,duration) VALUES (?,?,?)", title, 0, 60));
@@ -221,6 +234,8 @@ export default function App() {
       COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.appointment_id=a.id),0) paid_total, s.duration
       FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id
       ORDER BY a.date DESC, a.time DESC`));
+    setExpenses(db.getAllSync<Expense>("SELECT * FROM expenses ORDER BY date DESC, id DESC"));
+    setExpenseCategories(db.getAllSync<{title:string}>("SELECT title FROM expense_categories ORDER BY title").map(x=>x.title));
   }
 
   async function unlock() {
@@ -348,6 +363,17 @@ export default function App() {
     setModal(null); setPaymentAppointment(null); refresh();
     Alert.alert("ثبت شد",amount>0?"دریافتی مشتری ثبت شد. مانده بدهی به‌روزرسانی شد.":"اتمام کار ثبت شد؛ مبلغ پرداخت‌نشده در فهرست بدهکاران باقی ماند.");
   }
+  function saveExpense() {
+    const title=expenseTitle.trim(); const amount=parseAmount(expenseAmount);
+    if(!title) return Alert.alert("عنوان هزینه","عنوان هزینه را انتخاب یا وارد کنید.");
+    if(amount<=0) return Alert.alert("مبلغ نامعتبر","مبلغ هزینه باید بیشتر از صفر باشد.");
+    if(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(expenseDate)) return Alert.alert("تاریخ نامعتبر","تاریخ را به شکل سال-ماه-روز وارد کنید.");
+    db.withTransactionSync(()=>{db.runSync("INSERT OR IGNORE INTO expense_categories (title) VALUES (?)",title);if(editExpenseId!==null) db.runSync("UPDATE expenses SET title=?,amount=?,date=?,note=? WHERE id=?",title,amount,expenseDate,expenseNote.trim(),editExpenseId);else db.runSync("INSERT INTO expenses (title,amount,date,note) VALUES (?,?,?,?)",title,amount,expenseDate,expenseNote.trim());});
+    setExpenseTitle("");setExpenseAmount("");setExpenseDate(localISO(new Date()));setExpenseNote("");setExpenseDropdownOpen(false);setEditExpenseId(null);setModal(null);refresh();
+  }
+  function editExpense(item:Expense){setEditExpenseId(item.id);setExpenseTitle(item.title);setExpenseAmount(formatAmountInput(String(item.amount)));setExpenseDate(item.date);setExpenseNote(item.note||"");setExpenseDropdownOpen(false);setModal("expense");}
+  function deleteExpense(item:Expense){Alert.alert("حذف هزینه","هزینه «"+item.title+"» حذف شود؟",[{text:"انصراف",style:"cancel"},{text:"حذف",style:"destructive",onPress:()=>{db.runSync("DELETE FROM expenses WHERE id=?",item.id);refresh();}}]);}
+
   function clearForm() {
     setName(""); setPhone(""); setNote(""); setServiceTitle(""); setPrice(""); setDuration("60");
     setCustomerId(""); setAppointmentCustomerQuery(""); setServiceId(""); setServiceDropdownOpen(false);
@@ -400,7 +426,9 @@ export default function App() {
         customers: db.getAllSync("SELECT * FROM customers"),
         services: db.getAllSync("SELECT * FROM services"),
         appointments: db.getAllSync("SELECT * FROM appointments"),
-        payments: db.getAllSync("SELECT * FROM payments")
+        payments: db.getAllSync("SELECT * FROM payments"),
+        expenses: db.getAllSync("SELECT * FROM expenses"),
+        expenseCategories: db.getAllSync("SELECT * FROM expense_categories")
       };
       const encrypted = CryptoJS.AES.encrypt(JSON.stringify(payload), pass).toString();
       const uri = FileSystem.cacheDirectory + "salon-backup.enc";
@@ -421,7 +449,7 @@ export default function App() {
       const bytes = CryptoJS.AES.decrypt(encrypted, pass);
       const plain = bytes.toString(CryptoJS.enc.Utf8);
       if (!plain) throw new Error("رمزگشایی فایل ناموفق بود؛ فایل یا رمز پشتیبان معتبر نیست.");
-      const data = JSON.parse(plain) as { customers: Customer[]; services: Service[]; appointments: Appointment[]; payments?: {id:number;appointment_id:number;amount:number;method:string;paid_at:string}[] };
+      const data = JSON.parse(plain) as { customers: Customer[]; services: Service[]; appointments: Appointment[]; payments?: {id:number;appointment_id:number;amount:number;method:string;paid_at:string}[]; expenses?: Expense[]; expenseCategories?: {id:number;title:string}[] };
       if (!Array.isArray(data.customers) || !Array.isArray(data.services) || !Array.isArray(data.appointments)) throw new Error("ساختار فایل پشتیبان معتبر نیست.");
       Alert.alert("تأیید بازیابی", "اطلاعات فعلی با اطلاعات فایل پشتیبان جایگزین می‌شود. ادامه می‌دهید؟", [
         { text: "انصراف", style: "cancel" },
@@ -429,6 +457,8 @@ export default function App() {
           try {
             db.withTransactionSync(() => {
               db.runSync("DELETE FROM payments");
+              db.runSync("DELETE FROM expenses");
+              db.runSync("DELETE FROM expense_categories");
               db.runSync("DELETE FROM appointments");
               db.runSync("DELETE FROM customers");
               db.runSync("DELETE FROM services");
@@ -436,6 +466,9 @@ export default function App() {
               data.services.forEach(v => db.runSync("INSERT INTO services (id,title,price,duration) VALUES (?,?,?,?)", v.id,v.title,v.price,v.duration));
               data.appointments.forEach(a => db.runSync("INSERT INTO appointments (id,customer_id,service_id,date,time,status,completed_at) VALUES (?,?,?,?,?,?,?)", a.id,a.customer_id,a.service_id,a.date,a.time,a.status||"ثبت‌شده",a.completed_at||""));
               (data.payments||[]).forEach(p=>db.runSync("INSERT INTO payments (id,appointment_id,amount,method,paid_at) VALUES (?,?,?,?,?)",p.id,p.appointment_id,p.amount,p.method,p.paid_at));
+              (data.expenseCategories||[]).forEach(c=>db.runSync("INSERT OR IGNORE INTO expense_categories (id,title) VALUES (?,?)",c.id,c.title));
+              (data.expenses||[]).forEach(e=>db.runSync("INSERT INTO expenses (id,title,amount,date,note) VALUES (?,?,?,?,?)",e.id,e.title,e.amount,e.date,e.note||""));
+              DEFAULT_EXPENSE_TITLES.forEach(title=>db.runSync("INSERT OR IGNORE INTO expense_categories (title) VALUES (?)",title));
             });
             refresh();
             Alert.alert("بازیابی انجام شد", "اطلاعات پشتیبان با موفقیت بازیابی شد.");
@@ -450,6 +483,11 @@ export default function App() {
   const todayAppointments = appointments.filter(a => a.date === today && a.status !== "لغو").sort((a,b)=>a.time.localeCompare(b.time));
   const todayTimeline = buildDayTimeline(todayAppointments);
   const revenue = appointments.reduce((sum,a) => sum + (a.paid_total||0), 0);
+  const expenseTotal=expenses.reduce((sum,e)=>sum+e.amount,0);
+  const netBalance=revenue-expenseTotal;
+  const monthKey=today.slice(0,7);
+  const monthlyRevenue=appointments.filter(a=>a.date.slice(0,7)===monthKey).reduce((sum,a)=>sum+(a.paid_total||0),0);
+  const monthlyExpenses=expenses.filter(e=>e.date.slice(0,7)===monthKey).reduce((sum,e)=>sum+e.amount,0);
   const debtors = appointments.filter(a => a.status!=="لغو" && (a.price||0)>(a.paid_total||0));
 
   const backToPreviousTab=()=>{const previous=tabHistory.current.pop();if(previous){lastTab.current=previous;setTab(previous);}else if(tab!=="home"){lastTab.current="home";setTab("home");}};
@@ -509,6 +547,15 @@ export default function App() {
       {tab === "customers" && <Section title="مشتریان"><TouchableOpacity style={s.addButton} onPress={() => setModal("customer")}><Text style={s.addText}>＋ افزودن مشتری</Text></TouchableOpacity>{customers.map(c => <View style={s.listCard} key={c.id}><Text style={s.cardTitle}>{c.name}</Text><Text style={s.muted}>{c.phone}</Text>{!!c.note && <Text style={s.muted}>{c.note}</Text>}<View style={s.cardActions}><TouchableOpacity style={s.editButton} onPress={()=>editCustomer(c)}><Text style={s.paymentText}>ویرایش</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={()=>deleteCustomer(c)}><Text style={s.deleteText}>حذف</Text></TouchableOpacity></View></View>)}{!customers.length && <Empty text="هنوز مشتری ثبت نشده است."/>}</Section>}
       {tab === "services" && <Section title="خدمات سالن"><TouchableOpacity style={s.addButton} onPress={() => setModal("service")}><Text style={s.addText}>＋ افزودن خدمت</Text></TouchableOpacity>{services.map(v => <View style={s.listCard} key={v.id}><Text style={s.cardTitle}>{v.title}</Text><Text style={s.muted}>{money(v.price)}  •  {v.duration} دقیقه</Text><View style={s.cardActions}><TouchableOpacity style={s.editButton} onPress={()=>editService(v)}><Text style={s.paymentText}>ویرایش</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={()=>deleteService(v)}><Text style={s.deleteText}>حذف</Text></TouchableOpacity></View></View>)}{!services.length && <Empty text="خدمتی ثبت نشده است."/>}</Section>}
       {tab === "appointments" && <Section title="مدیریت نوبت‌ها"><TouchableOpacity style={s.addButton} onPress={() => setModal("appointment")}><Text style={s.addText}>＋ ثبت نوبت جدید</Text></TouchableOpacity>{appointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)} onPayment={()=>openPayment(a)} onEdit={()=>editAppointment(a)} onDelete={()=>deleteAppointment(a)}/>)} {!appointments.length && <Empty text="هنوز نوبتی ثبت نشده است."/>}</Section>}
+      {tab === "finance" && <Section title="امور مالی سالن">
+        <View style={s.financeHero}><Text style={s.financeCaption}>مانده کل صندوق</Text><Text style={[s.financeBalance,{color:netBalance>=0?"#D8F5E2":"#FFD7D7"}]}>{money(netBalance)}</Text><Text style={s.financeCaption}>درآمد منهای تمام هزینه‌های ثبت‌شده</Text></View>
+        <View style={s.financeStats}><View style={s.financeStat}><Text style={s.financeStatLabel}>مجموع دریافتی</Text><Text style={s.financeIncome}>{money(revenue)}</Text></View><View style={s.financeStat}><Text style={s.financeStatLabel}>مجموع هزینه‌ها</Text><Text style={s.financeExpense}>{money(expenseTotal)}</Text></View></View>
+        <View style={s.reportCard}><Text style={s.cardTitle}>خلاصه ماه جاری ({jalaliDate(today,{month:"long",year:"numeric"})})</Text><Text style={s.muted}>دریافتی این ماه: {money(monthlyRevenue)}</Text><Text style={s.muted}>هزینه این ماه: {money(monthlyExpenses)}</Text><Text style={s.reportValue}>مانده ماه: {money(monthlyRevenue-monthlyExpenses)}</Text></View>
+        <TouchableOpacity style={s.addButton} onPress={()=>{setEditExpenseId(null);setExpenseTitle("");setExpenseAmount("");setExpenseDate(localISO(new Date()));setExpenseNote("");setExpenseDropdownOpen(false);setModal("expense");}}><Text style={s.addText}>＋ ثبت هزینه جدید</Text></TouchableOpacity>
+        <Text style={s.sectionTitle}>فهرست هزینه‌ها</Text>
+        {expenses.map(e=><View key={e.id} style={s.listCard}><View style={s.cardRow}><Text style={s.cardTitle}>{e.title}</Text><Text style={s.timeTag}>{jalaliDate(e.date)}</Text></View><Text style={s.debtText}>{money(e.amount)}</Text>{!!e.note&&<Text style={s.muted}>{e.note}</Text>}<View style={s.cardActions}><TouchableOpacity style={s.editButton} onPress={()=>editExpense(e)}><Text style={s.paymentText}>ویرایش</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={()=>deleteExpense(e)}><Text style={s.deleteText}>حذف</Text></TouchableOpacity></View></View>)}
+        {!expenses.length&&<Empty text="هنوز هزینه‌ای ثبت نشده است."/>}
+      </Section>}
       {tab === "reports" && <Section title="گزارش‌های سالن"><View style={s.cardActions}><TouchableOpacity style={s.exportButton} onPress={()=>exportReports("html")}><Text style={s.exportText}>خروجی HTML</Text></TouchableOpacity><TouchableOpacity style={s.exportButton} onPress={()=>exportReports("excel")}><Text style={s.exportText}>خروجی Excel</Text></TouchableOpacity></View><View style={s.reportCard}><Text style={s.muted}>تعداد کل مشتریان</Text><Text style={s.reportValue}>{customers.length}</Text></View><View style={s.reportCard}><Text style={s.muted}>تعداد کل نوبت‌ها</Text><Text style={s.reportValue}>{appointments.length}</Text></View><View style={s.reportCard}><Text style={s.muted}>تعداد بدهکاران</Text><Text style={s.reportValue}>{debtors.length}</Text></View><View style={s.reportCard}><Text style={s.muted}>جمع مانده بدهی مشتریان</Text><Text style={s.reportValue}>{money(debtors.reduce((sum,a)=>sum+Math.max(0,(a.price||0)-(a.paid_total||0)),0))}</Text></View><View style={s.reportCard}><Text style={s.muted}>جمع دریافتی واقعی</Text><Text style={s.reportValue}>{money(revenue)}</Text></View><Text style={s.hint}>فهرست بدهکاران؛ با ثبت دریافت بعدی، مانده به‌صورت خودکار محاسبه می‌شود.</Text>{debtors.map(a=><View key={a.id} style={s.listCard}><Text style={s.cardTitle}>{a.customer_name}</Text><Text style={s.muted}>{a.service_title} • مبلغ خدمت: {money(a.price||0)}</Text><Text style={s.debtText}>مانده بدهی: {money(Math.max(0,(a.price||0)-(a.paid_total||0)))}</Text><TouchableOpacity style={s.smsButton} onPress={()=>openPayment(a)}><Text style={s.smsText}>ثبت دریافت وجه</Text></TouchableOpacity></View>)}{!debtors.length&&<Empty text="در حال حاضر مشتری بدهکار وجود ندارد."/>}</Section>}
       {tab === "about" && <Section title="درباره ما"><View style={s.aboutHero}><Image source={require("./assets/salon-icon.png")} style={s.aboutLogo} resizeMode="contain"/><Text style={s.aboutTitle}>مدیریت سالن زیبایی</Text><Text style={s.aboutSubtitle}>همراه هوشمند مدیریت سالن شما</Text><Text style={s.aboutVersion}>نسخه ۱.۰.۰</Text></View><View style={s.aboutCard}><Text style={s.aboutSectionTitle}>معرفی برنامه</Text><Text style={s.aboutBody}>مدیریت سالن زیبایی، ابزاری برای سامان‌دهی نوبت‌ها، مشتریان، خدمات و امور مالی سالن است. با این برنامه می‌توانید زمان‌بندی روزانه را مدیریت کنید، پیامک یادآوری نوبت بفرستید، دریافتی‌ها و بدهی مشتریان را ثبت کنید و گزارش‌های خود را در هر زمان در دسترس داشته باشید.</Text></View><View style={s.aboutCard}><Text style={s.aboutSectionTitle}>اطلاعات سازنده</Text><View style={s.aboutRow}><Text style={s.aboutLabel}>شرکت سازنده</Text><Text style={s.aboutValue}>ترنج رایانه اسپادانا</Text></View><View style={s.aboutRow}><Text style={s.aboutLabel}>توسعه‌دهنده</Text><Text style={s.aboutValue}>کسری یاراحمدی</Text></View><View style={s.aboutRow}><Text style={s.aboutLabel}>تلفن تماس</Text><Text style={s.aboutValue}>۰۹۲۰۲۲۰۹۱۹۰</Text></View><View style={s.aboutRow}><Text style={s.aboutLabel}>نوع برنامه</Text><Text style={s.aboutValue}>مدیریت و نوبت‌دهی سالن زیبایی</Text></View><View style={s.aboutRow}><Text style={s.aboutLabel}>ذخیره اطلاعات</Text><Text style={s.aboutValue}>آفلاین روی دستگاه شما</Text></View></View><Text style={s.aboutFooter}>با ما زیباتر و منظم‌تر بدرخشید ✦</Text></Section>}
       {tab === "settings" && <Section title="تنظیمات و امنیت">
@@ -523,14 +570,23 @@ export default function App() {
         </View>
         <View style={s.listCard}><Text style={s.cardTitle}>ذخیره‌سازی آفلاین</Text><Text style={s.muted}>اطلاعات مشتریان، خدمات و نوبت‌ها روی همین گوشی نگهداری می‌شود.</Text></View><TouchableOpacity style={s.listCard} onPress={()=>setTab("about")}><Text style={s.cardTitle}>درباره ما</Text><Text style={s.muted}>معرفی برنامه، شرکت سازنده و اطلاعات نسخه</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={backup}><Text style={s.cardTitle}>پشتیبان‌گیری رمزگذاری‌شده</Text><Text style={s.muted}>ساخت فایل رمزگذاری‌شده و اشتراک‌گذاری آن</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={restoreBackup}><Text style={s.cardTitle}>بازیابی پشتیبان</Text><Text style={s.muted}>انتخاب فایل پشتیبان؛ اطلاعات فعلی پس از تأیید جایگزین می‌شود</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={() => { setLocked(true); setTab("home"); }}><Text style={s.cardTitle}>قفل کردن برنامه</Text><Text style={s.muted}>برای خروج امن از محیط مدیریت</Text></TouchableOpacity><Text style={s.hint}>برای امنیت بیشتر، در شروع برنامه احراز هویت اثر انگشت فعال می‌شود و رمز اصلی نیز به‌عنوان راه جایگزین در دسترس است.</Text></Section>}
     </ScrollView>
-    <View style={s.nav}>{(["home","customers","appointments","services","reports","settings"] as const).map((t,i) => <TouchableOpacity key={t} style={s.navItem} onPress={() => setTab(t)}><Text style={[s.navIcon, tab===t && s.navActive]}>{["⌂","♙","◷","✧","▤","⚙"][i]}</Text><Text style={[s.navLabel, tab===t && s.navActive]}>{["خانه","مشتری","نوبت","خدمات","گزارش","تنظیمات"][i]}</Text></TouchableOpacity>)}</View>
+    <View style={s.nav}>{(["home","customers","appointments","services","reports","finance","settings"] as const).map((t,i) => <TouchableOpacity key={t} style={s.navItem} onPress={() => setTab(t)}><Text style={[s.navIcon, tab===t && s.navActive]}>{["⌂","♙","◷","✧","▤","﷼","⚙"][i]}</Text><Text style={[s.navLabel, tab===t && s.navActive]}>{["خانه","مشتری","نوبت","خدمات","گزارش","مالی","تنظیمات"][i]}</Text></TouchableOpacity>)}</View>
 
     <Modal visible={!!modal} transparent animationType="slide" onRequestClose={() => setModal(null)}>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={s.modalShade}>
-        <View style={s.modalBox}><Text style={s.modalTitle}>{modal==="customer" ? (editCustomerId!==null?"ویرایش مشخصات مشتری":"ثبت مشتری جدید") : modal==="service" ? (editServiceId!==null?"ویرایش خدمت":"تعریف نوع خدمات جدید") : modal==="payment" ? "اتمام کار و ثبت دریافتی" : editAppointmentId!==null ? "ویرایش نوبت" : "ثبت نوبت جدید"}</Text>
+        <View style={s.modalBox}><Text style={s.modalTitle}>{modal==="customer" ? (editCustomerId!==null?"ویرایش مشخصات مشتری":"ثبت مشتری جدید") : modal==="service" ? (editServiceId!==null?"ویرایش خدمت":"تعریف نوع خدمات جدید") : modal==="payment" ? "اتمام کار و ثبت دریافتی" : modal==="expense" ? (editExpenseId!==null?"ویرایش هزینه":"ثبت هزینه جدید") : editAppointmentId!==null ? "ویرایش نوبت" : "ثبت نوبت جدید"}</Text>
           <ScrollView keyboardShouldPersistTaps="handled">
             {modal==="customer" && <><Field label="نام مشتری" value={name} onChange={setName} placeholder="نام و نام خانوادگی"/><Field label="شماره موبایل" value={phone} onChange={setPhone} placeholder="09xxxxxxxxx" keyboard="phone-pad"/><Field label="یادداشت (اختیاری)" value={note} onChange={setNote} placeholder="توضیحات"/></>}
             {modal==="service" && <><Field label="نام نوع خدمات" value={serviceTitle} onChange={setServiceTitle} placeholder="مثلاً کوتاهی مو"/><Field label="مبلغ (تومان)" value={price} onChange={v=>setPrice(formatAmountInput(v))} placeholder="مثلاً ۳۵۰,۰۰۰" keyboard="decimal-pad"/><Field label="مدت زمان (دقیقه)" value={duration} onChange={setDuration} placeholder="۶۰" keyboard="numeric"/></>}
+            {modal==="expense" && <>
+              <Text style={s.fieldLabel}>عنوان هزینه</Text>
+              <TextInput style={s.input} value={expenseTitle} onChangeText={v=>{setExpenseTitle(v);setExpenseDropdownOpen(true);}} onFocus={()=>setExpenseDropdownOpen(true)} placeholder="مثلاً اجاره سالن" placeholderTextColor="#A79BAF"/>
+              {expenseDropdownOpen && <View style={s.dropdownList}>{expenseCategories.filter(v=>!expenseTitle.trim()||v.toLocaleLowerCase().includes(expenseTitle.trim().toLocaleLowerCase())).slice(0,12).map(v=><TouchableOpacity key={v} style={s.dropdownOption} onPress={()=>{setExpenseTitle(v);setExpenseDropdownOpen(false);}}><Text style={s.dropdownOptionText}>{v}</Text></TouchableOpacity>)}{expenseTitle.trim()&&!expenseCategories.some(v=>v.toLocaleLowerCase()===expenseTitle.trim().toLocaleLowerCase())&&<TouchableOpacity style={s.dropdownAdd} onPress={()=>setExpenseDropdownOpen(false)}><Text style={s.dropdownAddText}>＋ ذخیره عنوان جدید «{expenseTitle.trim()}»</Text></TouchableOpacity>}</View>}
+              <Field label="مبلغ هزینه (تومان)" value={expenseAmount} onChange={v=>setExpenseAmount(formatAmountInput(v))} placeholder="مثلاً ۲,۵۰۰,۰۰۰" keyboard="decimal-pad"/>
+              <Field label="تاریخ ثبت (YYYY-MM-DD)" value={expenseDate} onChange={setExpenseDate} placeholder="2026-12-12"/>
+              <Text style={s.dateHint}>تاریخ شمسی: {/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(expenseDate)?jalaliDate(expenseDate):"تاریخ نامعتبر"}</Text>
+              <Field label="توضیحات (اختیاری)" value={expenseNote} onChange={setExpenseNote} placeholder="توضیحات هزینه"/>
+            </>}
             {modal==="payment" && paymentAppointment && <><Text style={s.cardTitle}>{paymentAppointment.customer_name} • {paymentAppointment.service_title}</Text><Text style={s.muted}>مبلغ خدمت: {money(paymentAppointment.price||0)} | دریافتی قبلی: {money(paymentAppointment.paid_total||0)} | مانده: {money(Math.max(0,(paymentAppointment.price||0)-(paymentAppointment.paid_total||0)))}</Text><Text style={s.fieldLabel}>زمان اتمام کار</Text>
               <View style={s.timePickerRow}>
                 <View style={s.timePickerUnit}>
@@ -581,7 +637,7 @@ export default function App() {
               <Text style={s.dateHint}>تاریخ انتخاب‌شده: {jalaliDate(date)} • {time?"ساعت "+time:"هنوز ساعتی انتخاب نشده"}</Text>
             </>}
           </ScrollView>
-          <View style={s.modalActions}><TouchableOpacity style={s.cancelButton} onPress={() => setModal(null)}><Text style={s.cancelText}>انصراف</Text></TouchableOpacity><TouchableOpacity style={s.saveButton} onPress={modal==="customer" ? saveCustomer : modal==="service" ? saveService : modal==="payment" ? savePayment : saveAppointment}><Text style={s.primaryText}>{modal==="payment" ? "ثبت اتمام کار و دریافتی" : (editCustomerId!==null||editServiceId!==null||editAppointmentId!==null)?"ثبت تغییرات":"ذخیره"}</Text></TouchableOpacity></View>
+          <View style={s.modalActions}><TouchableOpacity style={s.cancelButton} onPress={() => setModal(null)}><Text style={s.cancelText}>انصراف</Text></TouchableOpacity><TouchableOpacity style={s.saveButton} onPress={modal==="customer" ? saveCustomer : modal==="service" ? saveService : modal==="payment" ? savePayment : modal==="expense" ? saveExpense : saveAppointment}><Text style={s.primaryText}>{modal==="payment" ? "ثبت اتمام کار و دریافتی" : (editCustomerId!==null||editServiceId!==null||editAppointmentId!==null||editExpenseId!==null)?"ثبت تغییرات":"ذخیره"}</Text></TouchableOpacity></View>
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -605,6 +661,7 @@ const s = StyleSheet.create({
   nav:{flexDirection:"row",backgroundColor:"#FCFAFF",paddingTop:10,paddingBottom:7,borderTopWidth:1,borderColor:"#E5DCEC"},navItem:{flex:1,alignItems:"center"},navIcon:{fontSize:19,color:"#A89CB2"},navLabel:{fontSize:9,color:"#A89CB2",marginTop:3},navActive:{color:PURPLE,fontWeight:"900"},
   scheduleCard:{backgroundColor:"#FCFAFF",borderRadius:18,padding:13,borderWidth:1,borderColor:"#E9DDF1"},scheduleHeader:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingBottom:10,marginBottom:5,borderBottomWidth:1,borderBottomColor:"#F0EAF4"},scheduleCount:{fontSize:13,fontWeight:"900",color:PURPLE},scheduleCaption:{fontSize:10,color:MUTED},scheduleRow:{flexDirection:"row",alignItems:"center",gap:10,paddingVertical:9,borderBottomWidth:1,borderBottomColor:"#F4F0F6"},scheduleStatus:{minWidth:62,paddingVertical:7,borderRadius:9,alignItems:"center"},scheduleBusy:{backgroundColor:"#FCE8E8"},scheduleFree:{backgroundColor:"#E5F4EA"},scheduleStatusText:{fontSize:11,fontWeight:"900",color:INK},scheduleTimes:{flex:1,alignItems:"flex-end"},scheduleTime:{fontSize:13,fontWeight:"900",color:INK},scheduleCustomer:{fontSize:11,color:MUTED,marginTop:3},scheduleLegend:{flexDirection:"row",justifyContent:"center",gap:20,paddingTop:10},legendBusy:{fontSize:11,color:"#B94B4B",fontWeight:"800"},legendFree:{fontSize:11,color:"#39845D",fontWeight:"800"},
   aboutHero:{backgroundColor:"#281637",borderRadius:24,padding:24,alignItems:"center",marginBottom:14,borderWidth:1,borderColor:"#C8A66A"},aboutLogo:{width:132,height:132,borderRadius:28,marginBottom:12},aboutTitle:{fontSize:22,fontWeight:"900",color:"#F4D58D",textAlign:"center"},aboutSubtitle:{fontSize:12,color:"#E8DDF0",marginTop:8},aboutVersion:{fontSize:11,color:"#D8B875",marginTop:10},aboutCard:{backgroundColor:"#FCFAFF",borderRadius:18,padding:17,marginBottom:12,borderWidth:1,borderColor:"#E9DDF1"},aboutSectionTitle:{fontSize:16,fontWeight:"900",color:PURPLE,textAlign:"right",marginBottom:10},aboutBody:{fontSize:13,color:INK,lineHeight:25,textAlign:"right"},aboutRow:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingVertical:10,borderBottomWidth:1,borderBottomColor:"#F1ECF4"},aboutLabel:{fontSize:12,color:MUTED},aboutValue:{fontSize:13,color:INK,fontWeight:"800",textAlign:"right",flexShrink:1},aboutFooter:{fontSize:13,color:PURPLE,fontWeight:"900",textAlign:"center",marginVertical:18},
+  financeHero:{backgroundColor:"#332344",borderRadius:20,padding:20,alignItems:"center",marginBottom:12},financeCaption:{fontSize:12,color:"#E5D9EE",textAlign:"center"},financeBalance:{fontSize:25,fontWeight:"900",marginVertical:8},financeStats:{flexDirection:"row",gap:10,marginBottom:12},financeStat:{flex:1,backgroundColor:"#FCFAFF",borderRadius:15,padding:14,borderWidth:1,borderColor:"#E5DCEC"},financeStatLabel:{fontSize:11,color:MUTED,textAlign:"right"},financeIncome:{fontSize:15,fontWeight:"900",color:"#39845D",textAlign:"right",marginTop:8},financeExpense:{fontSize:15,fontWeight:"900",color:"#B45353",textAlign:"right",marginTop:8},
   reportCard:{backgroundColor:"#FCFAFF",borderRadius:16,padding:17,marginBottom:10},exportButton:{flex:1,backgroundColor:"#EDE2F5",padding:13,borderRadius:12,alignItems:"center",marginBottom:14},exportText:{color:PURPLE,fontWeight:"900",fontSize:13},editButton:{backgroundColor:"#E7F3EC",paddingHorizontal:14,paddingVertical:8,borderRadius:10,marginTop:10},deleteButton:{backgroundColor:"#FCE8E8",paddingHorizontal:14,paddingVertical:8,borderRadius:10,marginTop:10},deleteText:{color:"#B45353",fontSize:12,fontWeight:"800"},debtText:{fontSize:12,color:"#B45353",fontWeight:"900",textAlign:"right",marginTop:7},paidText:{fontSize:12,color:"#39845D",fontWeight:"900",textAlign:"right",marginTop:7},cardActions:{flexDirection:"row",alignItems:"center",gap:8,flexWrap:"wrap"},paymentButton:{backgroundColor:"#E7F3EC",paddingHorizontal:13,paddingVertical:8,borderRadius:10,marginTop:10},paymentText:{color:"#34734F",fontSize:12,fontWeight:"800"},reportValue:{fontSize:22,color:PURPLE,fontWeight:"900",textAlign:"right",marginTop:5},hint:{fontSize:11,color:MUTED,lineHeight:19,textAlign:"right",marginTop:8},
   daySummary:{backgroundColor:"#332344",borderRadius:13,padding:12,marginTop:8,marginBottom:8,flexDirection:"row",justifyContent:"space-between",alignItems:"center"},daySummaryTitle:{fontSize:12,color:"#FFF",fontWeight:"800"},daySummaryCount:{fontSize:12,color:"#F4D58D",fontWeight:"900"},daySegment:{flexDirection:"row",alignItems:"center",gap:10,paddingVertical:8,borderBottomWidth:1,borderBottomColor:"#EEE7F3"},
   daySegmentBadge:{minWidth:62,paddingVertical:7,borderRadius:9,alignItems:"center"},
