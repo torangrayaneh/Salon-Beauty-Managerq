@@ -49,7 +49,7 @@ const LICENSE_RSA_PUBLIC_KEY_B64 = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA
 const TRIAL_LENGTH_MS = 10 * 24 * 60 * 60 * 1000;
 function verifySalonLicense(code: string, deviceId: string, phone: string) {
   try {
-    const normalized=(v:string)=>v.replace(/[^0-9]/g,"");
+    const normalized=(v:string)=>v.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^0-9]/g,"");
     // Backward compatibility: retain validation for any older SALON1 Ed25519 codes.
     if (code.trim().startsWith("SALON1.")) {
       const parts=code.trim().split(".");
