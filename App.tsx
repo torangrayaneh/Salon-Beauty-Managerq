@@ -107,6 +107,11 @@ const jalaliDate = (iso: string, options: Intl.DateTimeFormatOptions = {day:"num
   const [y,m,d]=iso.split("-").map(Number);
   return new Date(y,m-1,d).toLocaleDateString("fa-IR-u-ca-persian",options);
 };
+const jalaliMonthKey = (iso: string) => {
+  const parts=new Intl.DateTimeFormat("en-US-u-ca-persian-nu-latn",{year:"numeric",month:"2-digit",timeZone:"UTC"}).formatToParts(new Date(iso+"T00:00:00Z"));
+  const value=(key:string)=>parts.find(p=>p.type===key)?.value||"";
+  return value("year")+"-"+value("month").padStart(2,"0");
+};
 const jalaliToday = () => {
   const now=localISO(new Date());
   return jalaliDate(now,{year:"numeric",month:"2-digit",day:"2-digit"}).replace(/\u200f/g,"").replace(/\u200e/g,"").replace(/-/g,"/");
@@ -509,9 +514,9 @@ export default function App() {
   const revenue = appointments.reduce((sum,a) => sum + (a.paid_total||0), 0);
   const expenseTotal=expenses.reduce((sum,e)=>sum+e.amount,0);
   const netBalance=revenue-expenseTotal;
-  const monthKey=today.slice(0,7);
-  const monthlyRevenue=appointments.filter(a=>a.date.slice(0,7)===monthKey).reduce((sum,a)=>sum+(a.paid_total||0),0);
-  const monthlyExpenses=expenses.filter(e=>e.date.slice(0,7)===monthKey).reduce((sum,e)=>sum+e.amount,0);
+  const monthKey=jalaliMonthKey(today);
+  const monthlyRevenue=appointments.filter(a=>jalaliMonthKey(a.date)===monthKey).reduce((sum,a)=>sum+(a.paid_total||0),0);
+  const monthlyExpenses=expenses.filter(e=>jalaliMonthKey(e.date)===monthKey).reduce((sum,e)=>sum+e.amount,0);
   const debtors = appointments.filter(a => a.status!=="لغو" && (a.price||0)>(a.paid_total||0));
 
   const backToPreviousTab=()=>{const previous=tabHistory.current.pop();if(previous){lastTab.current=previous;setTab(previous);}else if(tab!=="home"){lastTab.current="home";setTab("home");}};
@@ -575,7 +580,7 @@ export default function App() {
         <View style={s.financeHero}><Text style={s.financeCaption}>مانده کل صندوق</Text><Text style={[s.financeBalance,{color:netBalance>=0?"#D8F5E2":"#FFD7D7"}]}>{money(netBalance)}</Text><Text style={s.financeCaption}>درآمد منهای تمام هزینه‌های ثبت‌شده</Text></View>
         <View style={s.financeStats}><View style={s.financeStat}><Text style={s.financeStatLabel}>مجموع دریافتی</Text><Text style={s.financeIncome}>{money(revenue)}</Text></View><View style={s.financeStat}><Text style={s.financeStatLabel}>مجموع هزینه‌ها</Text><Text style={s.financeExpense}>{money(expenseTotal)}</Text></View></View>
         <View style={s.reportCard}><Text style={s.cardTitle}>خلاصه ماه جاری ({jalaliDate(today,{month:"long",year:"numeric"})})</Text><Text style={s.muted}>دریافتی این ماه: {money(monthlyRevenue)}</Text><Text style={s.muted}>هزینه این ماه: {money(monthlyExpenses)}</Text><Text style={s.reportValue}>مانده ماه: {money(monthlyRevenue-monthlyExpenses)}</Text></View>
-        <TouchableOpacity style={s.addButton} onPress={()=>{setEditExpenseId(null);setExpenseTitle("");setExpenseAmount("");setExpenseDate(localISO(new Date()));setExpenseNote("");setExpenseDropdownOpen(false);setModal("expense");}}><Text style={s.addText}>＋ ثبت هزینه جدید</Text></TouchableOpacity>
+        <TouchableOpacity style={s.addButton} onPress={()=>{setEditExpenseId(null);setExpenseTitle("");setExpenseAmount("");setExpenseDate(jalaliToday());setExpenseNote("");setExpenseDropdownOpen(false);setModal("expense");}}><Text style={s.addText}>＋ ثبت هزینه جدید</Text></TouchableOpacity>
         <Text style={s.sectionTitle}>فهرست هزینه‌ها</Text>
         {expenses.map(e=><View key={e.id} style={s.listCard}><View style={s.cardRow}><Text style={s.cardTitle}>{e.title}</Text><Text style={s.timeTag}>{jalaliDate(e.date)}</Text></View><Text style={s.debtText}>{money(e.amount)}</Text>{!!e.note&&<Text style={s.muted}>{e.note}</Text>}<View style={s.cardActions}><TouchableOpacity style={s.editButton} onPress={()=>editExpense(e)}><Text style={s.paymentText}>ویرایش</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={()=>deleteExpense(e)}><Text style={s.deleteText}>حذف</Text></TouchableOpacity></View></View>)}
         {!expenses.length&&<Empty text="هنوز هزینه‌ای ثبت نشده است."/>}
@@ -607,8 +612,8 @@ export default function App() {
               <TextInput style={s.input} value={expenseTitle} onChangeText={v=>{setExpenseTitle(v);setExpenseDropdownOpen(true);}} onFocus={()=>setExpenseDropdownOpen(true)} placeholder="مثلاً اجاره سالن" placeholderTextColor="#A79BAF"/>
               {expenseDropdownOpen && <View style={s.dropdownList}>{expenseCategories.filter(v=>!expenseTitle.trim()||v.toLocaleLowerCase().includes(expenseTitle.trim().toLocaleLowerCase())).slice(0,12).map(v=><TouchableOpacity key={v} style={s.dropdownOption} onPress={()=>{setExpenseTitle(v);setExpenseDropdownOpen(false);}}><Text style={s.dropdownOptionText}>{v}</Text></TouchableOpacity>)}{expenseTitle.trim()&&!expenseCategories.some(v=>v.toLocaleLowerCase()===expenseTitle.trim().toLocaleLowerCase())&&<TouchableOpacity style={s.dropdownAdd} onPress={()=>setExpenseDropdownOpen(false)}><Text style={s.dropdownAddText}>＋ ذخیره عنوان جدید «{expenseTitle.trim()}»</Text></TouchableOpacity>}</View>}
               <Field label="مبلغ هزینه (تومان)" value={expenseAmount} onChange={v=>setExpenseAmount(formatAmountInput(v))} placeholder="مثلاً ۲,۵۰۰,۰۰۰" keyboard="decimal-pad"/>
-              <Field label="تاریخ ثبت (YYYY-MM-DD)" value={expenseDate} onChange={setExpenseDate} placeholder="2026-12-12"/>
-              <Text style={s.dateHint}>تاریخ شمسی: {/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(expenseDate)?jalaliDate(expenseDate):"تاریخ نامعتبر"}</Text>
+              <Field label="تاریخ ثبت (شمسی)" value={expenseDate} onChange={setExpenseDate} placeholder="۱۴۰۵/۰۹/۲۱"/>
+              <Text style={s.dateHint}>تاریخ انتخاب‌شده: {jalaliToGregorianISO(expenseDate) ? jalaliDate(jalaliToGregorianISO(expenseDate)!) : "تاریخ شمسی نامعتبر است؛ نمونه: ۱۴۰۵/۰۹/۲۱"}</Text>
               <Field label="توضیحات (اختیاری)" value={expenseNote} onChange={setExpenseNote} placeholder="توضیحات هزینه"/>
             </>}
             {modal==="payment" && paymentAppointment && <><Text style={s.cardTitle}>{paymentAppointment.customer_name} • {paymentAppointment.service_title}</Text><Text style={s.muted}>مبلغ خدمت: {money(paymentAppointment.price||0)} | دریافتی قبلی: {money(paymentAppointment.paid_total||0)} | مانده: {money(Math.max(0,(paymentAppointment.price||0)-(paymentAppointment.paid_total||0)))}</Text><Text style={s.fieldLabel}>زمان اتمام کار</Text>
