@@ -125,8 +125,8 @@ export default function App() {
   const [activationCode, setActivationCode] = useState("");
   const [activationPhone, setActivationPhone] = useState("");
   const [trialClockInvalid, setTrialClockInvalid] = useState(false);
-  const tabHistory = useRef<Array<"home"|"customers"|"appointments"|"services"|"reports"|"settings"|"about">>([]);
-  const lastTab = useRef<"home"|"customers"|"appointments"|"services"|"reports"|"settings"|"about">("home");
+  const tabHistory = useRef<Array<"home"|"customers"|"appointments"|"services"|"reports"|"finance"|"settings"|"about">>([]);
+  const lastTab = useRef<"home"|"customers"|"appointments"|"services"|"reports"|"finance"|"settings"|"about">("home");
   const [locked, setLocked] = useState(true);
   const [salonName, setSalonName] = useState("");
   const [managerName, setManagerName] = useState("");
@@ -408,7 +408,8 @@ export default function App() {
       const customerRows=customers.map(v=>[String(v.id),v.name,v.phone,v.note||""]);
       const serviceRows=services.map(v=>[String(v.id),v.title,money(v.price),String(v.duration)+" دقیقه"]);
       const appointmentRows=appointments.map(v=>[v.customer_name||"",v.phone||"",v.service_title||"",jalaliDate(v.date),v.time,v.status,money(v.price||0),money(v.paid_total||0),money(Math.max(0,(v.price||0)-(v.paid_total||0)))]);
-      const content=`<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>گزارش مدیریت سالن</title><style>body{font-family:Tahoma,Arial,sans-serif;direction:rtl;padding:24px;color:#271B35}h1{color:#6B3FA0}h2{margin-top:28px;color:#6B3FA0}table{border-collapse:collapse;width:100%;margin:12px 0 24px}th,td{border:1px solid #ddd;padding:8px;text-align:right}th{background:#eee5f5}tr:nth-child(even){background:#faf8fc}</style></head><body><h1>گزارش مدیریت سالن زیبایی</h1><p>تاریخ تهیه: ${escapeHtml(new Date().toLocaleDateString("fa-IR"))}</p>${table("مشخصات مشتریان",["شناسه","نام مشتری","تلفن","یادداشت"],customerRows)}${table("فهرست خدمات",["شناسه","عنوان خدمت","مبلغ","مدت"],serviceRows)}${table("سوابق نوبت‌ها و دریافتی",["مشتری","تلفن","خدمت","تاریخ","ساعت","وضعیت","مبلغ خدمت","دریافتی","مانده"],appointmentRows)}</body></html>`;
+      const expenseRows=expenses.map(v=>[v.title,jalaliDate(v.date),money(v.amount),v.note||""]);
+      const content=`<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>گزارش مدیریت سالن</title><style>body{font-family:Tahoma,Arial,sans-serif;direction:rtl;padding:24px;color:#271B35}h1{color:#6B3FA0}h2{margin-top:28px;color:#6B3FA0}table{border-collapse:collapse;width:100%;margin:12px 0 24px}th,td{border:1px solid #ddd;padding:8px;text-align:right}th{background:#eee5f5}tr:nth-child(even){background:#faf8fc}</style></head><body><h1>گزارش مدیریت سالن زیبایی</h1><p>تاریخ تهیه: ${escapeHtml(new Date().toLocaleDateString("fa-IR"))}</p>${table("مشخصات مشتریان",["شناسه","نام مشتری","تلفن","یادداشت"],customerRows)}${table("فهرست خدمات",["شناسه","عنوان خدمت","مبلغ","مدت"],serviceRows)}${table("سوابق نوبت‌ها و دریافتی",["مشتری","تلفن","خدمت","تاریخ","ساعت","وضعیت","مبلغ خدمت","دریافتی","مانده"],appointmentRows)}${table("هزینه‌های سالن",["عنوان هزینه","تاریخ","مبلغ","توضیحات"],expenseRows)}<h2>خلاصه مالی</h2><p>مجموع دریافتی: ${escapeHtml(money(revenue))}</p><p>مجموع هزینه‌ها: ${escapeHtml(money(expenseTotal))}</p><p>مانده: ${escapeHtml(money(netBalance))}</p></body></html>`;
       const extension=format==="html"?"html":"xls";
       const uri=FileSystem.cacheDirectory+`salon-reports-${Date.now()}.${extension}`;
       await FileSystem.writeAsStringAsync(uri,"\uFEFF"+content,{encoding:FileSystem.EncodingType.UTF8});
