@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, SafeAreaView, ScrollView, Switch,
+  Alert, BackHandler, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, SafeAreaView, ScrollView, Switch,
   StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View
 } from "react-native";
 import * as SQLite from "expo-sqlite";
@@ -539,6 +539,8 @@ export default function App() {
       const pass = await SecureStore.getItemAsync("salon_password_hash");
       if (!pass) return Alert.alert("پشتیبان‌گیری", "ابتدا رمز اصلی را تنظیم کنید.");
       const payload = {
+        format: "nobtik-backup",
+        version: 2,
         createdAt: new Date().toISOString(),
         customers: db.getAllSync("SELECT * FROM customers"),
         services: db.getAllSync("SELECT * FROM services"),
@@ -548,11 +550,21 @@ export default function App() {
         expenseCategories: db.getAllSync("SELECT * FROM expense_categories")
       };
       const encrypted = CryptoJS.AES.encrypt(JSON.stringify(payload), pass).toString();
-      const uri = FileSystem.cacheDirectory + "salon-backup.enc";
-      await FileSystem.writeAsStringAsync(uri, encrypted);
-      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(uri, { mimeType: "application/octet-stream", dialogTitle: "پشتیبان رمزگذاری‌شده سالن" });
-      else Alert.alert("پشتیبان", "فایل پشتیبان ساخته شد: " + uri);
-    } catch (e) { Alert.alert("خطا در پشتیبان‌گیری", String(e)); }
+      const directory = FileSystem.documentDirectory || FileSystem.cacheDirectory;
+      if (!directory) throw new Error("مسیر ذخیره‌سازی در گوشی در دسترس نیست.");
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const uri = directory + "Nobtik-Backup-" + stamp + ".enc";
+      await FileSystem.writeAsStringAsync(uri, encrypted, { encoding: FileSystem.EncodingType.UTF8 });
+      const info = await FileSystem.getInfoAsync(uri);
+      if (!info.exists || !info.size) throw new Error("فایل پشتیبان ساخته نشد؛ فضای ذخیره‌سازی گوشی را بررسی کنید.");
+      if (!(await Sharing.isAvailableAsync())) {
+        Alert.alert("پشتیبان آماده شد", "فایل رمزگذاری‌شده در حافظه برنامه ذخیره شد، اما اشتراک‌گذاری در این دستگاه در دسترس نیست.");
+        return;
+      }
+      await Sharing.shareAsync(uri, { mimeType: "application/octet-stream", dialogTitle: "ذخیره یا ارسال فایل پشتیبان نوبتیک" });
+    } catch (e) {
+      Alert.alert("خطا در پشتیبان‌گیری", e instanceof Error ? e.message : String(e));
+    }
   }
 
 
@@ -608,6 +620,22 @@ export default function App() {
   const debtors = appointments.filter(a => a.status!=="لغو" && (a.price||0)>(a.paid_total||0));
 
   const backToPreviousTab=()=>{const previous=tabHistory.current.pop();if(previous){lastTab.current=previous;setTab(previous);}else if(tab!=="home"){lastTab.current="home";setTab("home");}};
+  useEffect(()=>{
+    if(lastTab.current!==tab){tabHistory.current.push(lastTab.current);lastTab.current=tab;}
+  },[tab]);
+
+  useEffect(()=>{
+    const subscription=BackHandler.addEventListener("hardwareBackPress",()=>{
+      if(modal){setModal(null);return true;}
+      if(drawerOpen){setDrawerOpen(false);return true;}
+      if(reminderSettingsOpen){setReminderSettingsOpen(false);return true;}
+      if(smsConfirmAppointment){setSmsConfirmAppointment(null);return true;}
+      if(tab!=="home"){backToPreviousTab();return true;}
+      return false;
+    });
+    return ()=>subscription.remove();
+  },[tab,modal,drawerOpen,reminderSettingsOpen,smsConfirmAppointment]);
+
   const swipeResponder=useMemo(()=>PanResponder.create({onMoveShouldSetPanResponder:(_,g)=>g.dx>55&&Math.abs(g.dx)>Math.abs(g.dy)*1.35,onPanResponderRelease:(_,g)=>{if(g.dx>75) backToPreviousTab();}}),[tab]);
 
 
@@ -644,7 +672,7 @@ export default function App() {
 
   return <SafeAreaView style={s.safe} {...swipeResponder.panHandlers}>
     <StatusBar barStyle="dark-content" backgroundColor={BG} />
-    {tab!==lastTab.current && (()=>{tabHistory.current.push(lastTab.current);lastTab.current=tab;return null;})()}
+
     <View style={s.header}><TouchableOpacity style={s.menuButton} onPress={()=>setDrawerOpen(true)} accessibilityLabel="باز کردن منو"><Text style={s.menuButtonText}>☰</Text></TouchableOpacity><View style={s.headerHeading}><Text style={s.headerTitle}>نوبتیک</Text><Text style={s.headerSubtitle}>مدیریت هوشمند سالن زیبایی</Text></View><TouchableOpacity style={s.avatar} onPress={() => setTab("settings")} accessibilityLabel="تنظیمات سالن"><Image source={require("./assets/salon-icon.png")} style={s.headerLogo} resizeMode="contain" /></TouchableOpacity></View>
     <ScrollView contentContainerStyle={s.content}>
       {tab === "home" && <>
@@ -658,7 +686,7 @@ export default function App() {
         </View>
         <View style={s.stats}><Stat label="مشتریان" value={customers.length}/><Stat label="نوبت امروز" value={todayAppointments.length}/><Stat label="خدمات" value={services.length}/></View>
         <Section title="برنامه امروز سالن"><View style={s.scheduleCard}><View style={s.scheduleHeader}><Text style={s.scheduleCount}>{todayAppointments.length.toLocaleString("fa-IR")} مشتری نوبت‌دار</Text><Text style={s.scheduleCaption}>زمان‌بندی از ۰۷:۰۰ تا ۲۴:۰۰</Text></View>{todayTimeline.map((segment,index)=>segment.kind==="busy"&&segment.appointment?<TouchableOpacity key={"busy-"+segment.appointment.id+"-"+index} style={s.scheduleRow} onPress={()=>setTab("appointments")}><View style={[s.scheduleStatus,s.scheduleBusy]}><Text style={s.scheduleStatusText}>اشغال</Text></View><View style={s.scheduleTimes}><Text style={s.scheduleTime}>{segment.start} تا {segment.end}</Text><Text style={s.scheduleCustomer}>{segment.appointment.customer_name} • {segment.appointment.service_title}</Text></View></TouchableOpacity>:<TouchableOpacity key={"free-"+index} style={s.scheduleRow} onPress={()=>{setDate(today);setTime(segment.start);setModal("appointment");}}><View style={[s.scheduleStatus,s.scheduleFree]}><Text style={s.scheduleStatusText}>آزاد</Text></View><View style={s.scheduleTimes}><Text style={s.scheduleTime}>{segment.start} تا {segment.end}</Text><Text style={s.scheduleCustomer}>برای ثبت نوبت لمس کنید</Text></View></TouchableOpacity>)}<View style={s.scheduleLegend}><Text style={s.legendBusy}>● اشغال‌شده</Text><Text style={s.legendFree}>● زمان آزاد</Text></View></View></Section>
-        <Section title="دسترسی سریع"><View style={s.quickGrid}><Quick title="ثبت مشتری" icon="＋" onPress={() => setModal("customer")}/><Quick title="ثبت نوبت" icon="◷" onPress={() => setModal("appointment")}/><Quick title="تعریف خدمت" icon="✧" onPress={() => setModal("service")}/><Quick title="گزارش‌ها" icon="▤" onPress={() => setTab("reports")}/></View></Section>
+        <Section title="دسترسی سریع"><View style={s.quickGrid}><Quick title="ثبت مشتری" icon="＋" onPress={() => setModal("customer")}/><Quick title="ثبت نوبت" icon="◷" onPress={() => setModal("appointment")}/><Quick title="ثبت هزینه" icon="﷼" onPress={() => {setEditExpenseId(null);setExpenseTitle("");setExpenseAmount("");setExpenseDate(jalaliToday());setExpenseNote("");setExpenseDropdownOpen(false);setModal("expense");}}/><Quick title="تعریف خدمت" icon="✧" onPress={() => setModal("service")}/><Quick title="گزارش‌ها" icon="▤" onPress={() => setTab("reports")}/></View></Section>
         <Section title="فهرست نوبت‌های امروز"><Text style={s.muted}>{todayAppointments.length ? "فهرست نوبت‌های امروز" : "هنوز نوبتی برای امروز ثبت نشده است."}</Text>{todayAppointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)} onPayment={()=>openPayment(a)} onEdit={()=>editAppointment(a)} onDelete={()=>deleteAppointment(a)}/>)}</Section>
       </>}
       {tab === "customers" && <Section title="مشتریان"><TouchableOpacity style={s.addButton} onPress={() => setModal("customer")}><Text style={s.addText}>＋ افزودن مشتری</Text></TouchableOpacity>{customers.map(c => <View style={s.listCard} key={c.id}><Text style={s.cardTitle}>{c.name}</Text><Text style={s.muted}>{c.phone}</Text>{!!c.note && <Text style={s.muted}>{c.note}</Text>}<View style={s.cardActions}><TouchableOpacity style={s.editButton} onPress={()=>editCustomer(c)}><Text style={s.paymentText}>ویرایش</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={()=>deleteCustomer(c)}><Text style={s.deleteText}>حذف</Text></TouchableOpacity></View></View>)}{!customers.length && <Empty text="هنوز مشتری ثبت نشده است."/>}</Section>}
@@ -699,7 +727,7 @@ export default function App() {
     </ScrollView>
     <View style={s.navOuter}><View style={s.navFloating}><TouchableOpacity style={s.navItem} onPress={()=>setTab("home")}><Text style={[s.navIcon,tab==="home"&&s.navActive]}>⌂</Text><Text style={[s.navLabel,tab==="home"&&s.navActive]}>خانه</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("appointments")}><Text style={[s.navIcon,tab==="appointments"&&s.navActive]}>◷</Text><Text style={[s.navLabel,tab==="appointments"&&s.navActive]}>نوبت‌ها</Text></TouchableOpacity><TouchableOpacity style={s.navAdd} onPress={()=>{setEditAppointmentId(null);setCustomerId("");setServiceId("");setDate(localISO(new Date()));setTime("10:00");setModal("appointment");}}><Text style={s.navAddIcon}>＋</Text><Text style={s.navAddLabel}>ثبت نوبت</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("customers")}><Text style={[s.navIcon,tab==="customers"&&s.navActive]}>♙</Text><Text style={[s.navLabel,tab==="customers"&&s.navActive]}>مشتریان</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("settings")}><Text style={[s.navIcon,tab==="settings"&&s.navActive]}>⚙</Text><Text style={[s.navLabel,tab==="settings"&&s.navActive]}>پروفایل</Text></TouchableOpacity></View></View>
 
-    {drawerOpen && <View style={s.drawerLayer}><TouchableOpacity style={s.drawerScrim} activeOpacity={1} onPress={()=>setDrawerOpen(false)}/><View style={s.drawerPanel}><View style={s.drawerBrand}><Image source={require("./assets/salon-icon.png")} style={s.drawerLogo} resizeMode="contain"/><Text style={s.drawerTitle}>نوبتیک</Text><Text style={s.drawerCaption}>مدیریت حرفه‌ای سالن زیبایی</Text></View>{([{key:"services",icon:"✧",label:"خدمات سالن"},{key:"finance",icon:"﷼",label:"امور مالی"},{key:"reports",icon:"▤",label:"گزارش‌ها"},{key:"about",icon:"ⓘ",label:"درباره نوبتیک"},{key:"settings",icon:"⚙",label:"تنظیمات و امنیت"}] as const).map(item=><TouchableOpacity key={item.key} style={s.drawerItem} onPress={()=>{setTab(item.key);setDrawerOpen(false);}}><Text style={s.drawerItemIcon}>{item.icon}</Text><Text style={s.drawerItemText}>{item.label}</Text></TouchableOpacity>)}<View style={s.drawerFoot}><Text style={s.drawerFootText}>اطلاعات شما به‌صورت آفلاین روی دستگاه نگهداری می‌شود.</Text></View></View></View>}
+    {drawerOpen && <View style={s.drawerLayer}><TouchableOpacity style={s.drawerScrim} activeOpacity={1} onPress={()=>setDrawerOpen(false)}/><View style={s.drawerPanel}><View style={s.drawerBrand}><Image source={require("./assets/salon-icon.png")} style={s.drawerLogo} resizeMode="contain"/><Text style={s.drawerTitle}>نوبتیک</Text><Text style={s.drawerCaption}>مدیریت حرفه‌ای سالن زیبایی</Text></View>{([{key:"services",icon:"✧",label:"خدمات سالن"},{key:"finance",icon:"﷼",label:"امور مالی"},{key:"reports",icon:"▤",label:"گزارش‌ها"},{key:"about",icon:"ⓘ",label:"درباره نوبتیک"},{key:"settings",icon:"⚙",label:"تنظیمات و امنیت"}] as const).map(item=><TouchableOpacity key={item.key} style={s.drawerItem} onPress={()=>{setTab(item.key);setDrawerOpen(false);}}><Text style={s.drawerItemIcon}>{item.icon}</Text><Text style={s.drawerItemText}>{item.label}</Text></TouchableOpacity>)}<TouchableOpacity style={s.drawerItem} onPress={()=>{setEditExpenseId(null);setExpenseTitle("");setExpenseAmount("");setExpenseDate(jalaliToday());setExpenseNote("");setExpenseDropdownOpen(false);setModal("expense");setDrawerOpen(false);}}><Text style={s.drawerItemIcon}>＋</Text><Text style={s.drawerItemText}>ثبت هزینه جدید</Text></TouchableOpacity><View style={s.drawerFoot}><Text style={s.drawerFootText}>اطلاعات شما به‌صورت آفلاین روی دستگاه نگهداری می‌شود.</Text></View></View></View>}
     <Modal visible={!!modal} transparent animationType="slide" onRequestClose={() => setModal(null)}>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={s.modalShade}>
         <View style={s.modalBox}><Text style={s.modalTitle}>{modal==="customer" ? (editCustomerId!==null?"ویرایش مشخصات مشتری":"ثبت مشتری جدید") : modal==="service" ? (editServiceId!==null?"ویرایش خدمت":"تعریف نوع خدمات جدید") : modal==="payment" ? "اتمام کار و ثبت دریافتی" : modal==="expense" ? (editExpenseId!==null?"ویرایش هزینه":"ثبت هزینه جدید") : editAppointmentId!==null ? "ویرایش نوبت" : "ثبت نوبت جدید"}</Text>
