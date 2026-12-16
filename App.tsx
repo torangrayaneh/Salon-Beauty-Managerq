@@ -549,7 +549,23 @@ export default function App() {
         expenses: db.getAllSync("SELECT * FROM expenses"),
         expenseCategories: db.getAllSync("SELECT * FROM expense_categories")
       };
-      const encrypted = CryptoJS.AES.encrypt(JSON.stringify(payload), pass).toString();
+      // Obtain cryptographically secure salt and IV from Expo's native crypto API.
+      const saltBytes = await Crypto.getRandomBytesAsync(16);
+      const ivBytes = await Crypto.getRandomBytesAsync(16);
+      const salt = CryptoJS.lib.WordArray.create(Array.from(saltBytes).reduce((words, byte, index) => {
+        words[index >>> 2] = (words[index >>> 2] || 0) | (byte << (24 - (index % 4) * 8));
+        return words;
+      }, [] as number[]), saltBytes.length);
+      const iv = CryptoJS.lib.WordArray.create(Array.from(ivBytes).reduce((words, byte, index) => {
+        words[index >>> 2] = (words[index >>> 2] || 0) | (byte << (24 - (index % 4) * 8));
+        return words;
+      }, [] as number[]), ivBytes.length);
+      const key = CryptoJS.PBKDF2(pass, salt, { keySize: 256 / 32, iterations: 120000, hasher: CryptoJS.algo.SHA256 });
+      const cipher = CryptoJS.AES.encrypt(JSON.stringify(payload), key, {
+        iv, mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7
+      });
+      const encrypted = "NOBTIK2:" + CryptoJS.enc.Base64.stringify(salt) + ":" +
+        CryptoJS.enc.Base64.stringify(iv) + ":" + cipher.ciphertext.toString(CryptoJS.enc.Base64);
       const directory = FileSystem.documentDirectory || FileSystem.cacheDirectory;
       if (!directory) throw new Error("مسیر ذخیره‌سازی در گوشی در دسترس نیست.");
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -575,9 +591,22 @@ export default function App() {
       const picked = await DocumentPicker.getDocumentAsync({ type: ["*/*"], copyToCacheDirectory: true });
       if (picked.canceled || !picked.assets?.[0]) return;
       const encrypted = await FileSystem.readAsStringAsync(picked.assets[0].uri);
-      const bytes = CryptoJS.AES.decrypt(encrypted, pass);
-      const plain = bytes.toString(CryptoJS.enc.Utf8);
-      if (!plain) throw new Error("رمزگشایی فایل ناموفق بود؛ فایل یا رمز پشتیبان معتبر نیست.");
+      let plain = "";
+      if (encrypted.startsWith("NOBTIK2:")) {
+        const parts = encrypted.trim().split(":");
+        if (parts.length !== 4) throw new Error("ساختار فایل پشتیبان معتبر نیست.");
+        const salt = CryptoJS.enc.Base64.parse(parts[1]);
+        const iv = CryptoJS.enc.Base64.parse(parts[2]);
+        const ciphertext = CryptoJS.enc.Base64.parse(parts[3]);
+        const key = CryptoJS.PBKDF2(pass, salt, { keySize: 256 / 32, iterations: 120000, hasher: CryptoJS.algo.SHA256 });
+        plain = CryptoJS.AES.decrypt({ ciphertext } as CryptoJS.lib.CipherParams, key, {
+          iv, mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7
+        }).toString(CryptoJS.enc.Utf8);
+      } else {
+        // Backward compatibility for backups created by previous app versions.
+        plain = CryptoJS.AES.decrypt(encrypted, pass).toString(CryptoJS.enc.Utf8);
+      }
+      if (!plain) throw new Error("رمزگشایی فایل ناموفق بود؛ رمز یا فایل پشتیبان معتبر نیست.");
       const data = JSON.parse(plain) as { customers: Customer[]; services: Service[]; appointments: Appointment[]; payments?: {id:number;appointment_id:number;amount:number;method:string;paid_at:string}[]; expenses?: Expense[]; expenseCategories?: {id:number;title:string}[] };
       if (!Array.isArray(data.customers) || !Array.isArray(data.services) || !Array.isArray(data.appointments)) throw new Error("ساختار فایل پشتیبان معتبر نیست.");
       Alert.alert("تأیید بازیابی", "اطلاعات فعلی با اطلاعات فایل پشتیبان جایگزین می‌شود. ادامه می‌دهید؟", [
