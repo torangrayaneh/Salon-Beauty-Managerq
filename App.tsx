@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert, BackHandler, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, SafeAreaView, ScrollView, Switch,
+  Alert, BackHandler, Image, KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView, Switch,
   StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View
 } from "react-native";
 import * as SQLite from "expo-sqlite";
@@ -665,7 +665,7 @@ export default function App() {
     return ()=>subscription.remove();
   },[tab,modal,drawerOpen,reminderSettingsOpen,smsConfirmAppointment]);
 
-  const swipeResponder=useMemo(()=>PanResponder.create({onMoveShouldSetPanResponder:(_,g)=>g.dx>55&&Math.abs(g.dx)>Math.abs(g.dy)*1.35,onPanResponderRelease:(_,g)=>{if(g.dx>75) backToPreviousTab();}}),[tab]);
+}}),[tab]);
 
 
   if (!ready) return <SafeAreaView style={s.center}><Text style={s.brand}>در حال آماده‌سازی سالن...</Text></SafeAreaView>;
@@ -699,7 +699,7 @@ export default function App() {
     {hasPassword && <TouchableOpacity style={s.bioButton} onPress={biometric}><Text style={s.bioText}>ورود با اثر انگشت</Text></TouchableOpacity>}
   </SafeAreaView>;
 
-  return <SafeAreaView style={s.safe} {...swipeResponder.panHandlers}>
+  return <SafeAreaView style={s.safe}>
     <StatusBar barStyle="dark-content" backgroundColor={BG} />
 
     <View style={s.header}><TouchableOpacity style={s.menuButton} onPress={()=>setDrawerOpen(true)} accessibilityLabel="باز کردن منو"><Text style={s.menuButtonText}>☰</Text></TouchableOpacity><View style={s.headerHeading}><Text style={s.headerTitle}>نوبتیک</Text><Text style={s.headerSubtitle}>مدیریت هوشمند سالن زیبایی</Text></View><TouchableOpacity style={s.avatar} onPress={() => setTab("settings")} accessibilityLabel="تنظیمات سالن"><Image source={require("./assets/salon-icon.png")} style={s.headerLogo} resizeMode="contain" /></TouchableOpacity></View>
