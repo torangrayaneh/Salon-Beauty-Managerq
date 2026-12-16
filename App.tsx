@@ -665,7 +665,7 @@ export default function App() {
     return ()=>subscription.remove();
   },[tab,modal,drawerOpen,reminderSettingsOpen,smsConfirmAppointment]);
 
-}}),[tab]);
+
 
 
   if (!ready) return <SafeAreaView style={s.center}><Text style={s.brand}>در حال آماده‌سازی سالن...</Text></SafeAreaView>;
