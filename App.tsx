@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, SafeAreaView, ScrollView,
+  Alert, Image, KeyboardAvoidingView, Modal, PanResponder, Platform, SafeAreaView, ScrollView, Switch,
   StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View
 } from "react-native";
 import * as SQLite from "expo-sqlite";
@@ -15,6 +15,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import * as DocumentPicker from "expo-document-picker";
 import CryptoJS from "crypto-js";
+import * as Notifications from "expo-notifications";
 
 type Customer = { id: number; name: string; phone: string; note: string };
 type Service = { id: number; title: string; price: number; duration: number };
@@ -159,6 +160,7 @@ export default function App() {
   const [managerName, setManagerName] = useState("");
   const [salonPhone, setSalonPhone] = useState("");
   const [salonAddress, setSalonAddress] = useState("");
+  const [remindersEnabled, setRemindersEnabled] = useState(true);
   const [hasPassword, setHasPassword] = useState(false);
   const [password, setPassword] = useState("");
   const [tab, setTab] = useState<"home"|"customers"|"appointments"|"services"|"reports"|"finance"|"settings"|"about">("home");
@@ -213,6 +215,7 @@ export default function App() {
         CREATE TABLE IF NOT EXISTS payments (id INTEGER PRIMARY KEY AUTOINCREMENT, appointment_id INTEGER NOT NULL, amount INTEGER NOT NULL, method TEXT NOT NULL, paid_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS expenses (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, amount INTEGER NOT NULL, date TEXT NOT NULL, note TEXT DEFAULT '');
         CREATE TABLE IF NOT EXISTS expense_categories (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL COLLATE NOCASE UNIQUE);
+        CREATE TABLE IF NOT EXISTS appointment_reminders (id INTEGER PRIMARY KEY AUTOINCREMENT, appointment_id INTEGER NOT NULL, notification_id TEXT NOT NULL, minutes_before INTEGER NOT NULL);
       `);
       const appointmentColumns = db.getAllSync<{name:string}>("PRAGMA table_info(appointments)");
       if (!appointmentColumns.some(col=>col.name==="completed_at")) db.execSync("ALTER TABLE appointments ADD COLUMN completed_at TEXT DEFAULT ''");
@@ -221,7 +224,7 @@ export default function App() {
       if (!serviceCount?.count) {
         DEFAULT_SERVICE_NAMES.forEach(title => db.runSync("INSERT INTO services (title,price,duration) VALUES (?,?,?)", title, 0, 60));
       }
-      const [saved, savedSalonName, savedManagerName, savedSalonPhone, savedSalonAddress, savedTrialStart, savedDevice, savedLicense, savedLastSeen] = await Promise.all([
+      const [saved, savedSalonName, savedManagerName, savedSalonPhone, savedSalonAddress, savedTrialStart, savedDevice, savedLicense, savedLastSeen, savedReminders] = await Promise.all([
         SecureStore.getItemAsync("salon_password_hash"),
         SecureStore.getItemAsync("salon_profile_name"),
         SecureStore.getItemAsync("salon_profile_manager"),
@@ -230,13 +233,15 @@ export default function App() {
         SecureStore.getItemAsync("salon_trial_started_at"),
         SecureStore.getItemAsync("salon_device_id"),
         SecureStore.getItemAsync("salon_activation_license"),
-        SecureStore.getItemAsync("salon_trial_last_seen")
+        SecureStore.getItemAsync("salon_trial_last_seen"),
+        SecureStore.getItemAsync("salon_reminders_enabled")
       ]);
       setHasPassword(!!saved);
       setSalonName(savedSalonName || "");
       setManagerName(savedManagerName || "");
       setSalonPhone(savedSalonPhone || "");
       setSalonAddress(savedSalonAddress || "");
+      setRemindersEnabled(savedReminders !== "false");
       setActivationPhone(savedSalonPhone || "");
       const stableDeviceId=savedDevice || await Application.getAndroidId() || await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, String(Date.now())+"-"+String(Math.random())+"-"+Platform.OS);
       if(!savedDevice) await SecureStore.setItemAsync("salon_device_id",stableDeviceId);
@@ -265,6 +270,17 @@ export default function App() {
     setExpenses(db.getAllSync<Expense>("SELECT * FROM expenses ORDER BY date DESC, id DESC"));
     setExpenseCategories(db.getAllSync<{title:string}>("SELECT title FROM expense_categories ORDER BY title").map(x=>x.title));
   }
+
+  useEffect(() => {
+    const subscription = Notifications.addNotificationResponseReceivedListener(async response => {
+      const data = response.notification.request.content.data as { type?: string; phone?: string; smsBody?: string };
+      if (data.type === "sms-reminder" && data.phone && data.smsBody) {
+        if (await SMS.isAvailableAsync()) await SMS.sendSMSAsync([data.phone], data.smsBody);
+        else Alert.alert("پیامک در دسترس نیست", "امکان باز کردن برنامه پیامک روی این دستگاه فراهم نیست.");
+      }
+    });
+    return () => subscription.remove();
+  }, []);
 
   async function unlock() {
     const saved = await SecureStore.getItemAsync("salon_password_hash");
@@ -342,7 +358,7 @@ export default function App() {
       {text:"حذف",style:"destructive",onPress:()=>{db.runSync("DELETE FROM services WHERE id=?",v.id);refresh();}}
     ]);
   }
-  function saveAppointment() {
+  async function saveAppointment() {
     if (!customerId || !serviceId || !date.trim() || !time.trim()) return Alert.alert("اطلاعات ناقص", "مشتری، نوع خدمات، تاریخ و ساعت را انتخاب کنید.");
     const selectedDuration=Math.max(30,services.find(v=>String(v.id)===serviceId)?.duration||60);
     const start=toMinutes(time), end=start+selectedDuration;
@@ -350,13 +366,18 @@ export default function App() {
     if(conflict) return Alert.alert("تداخل نوبت", "این بازه زمانی با نوبت دیگری تداخل دارد. لطفاً ساعت آزاد دیگری انتخاب کنید.");
     if(editAppointmentId!==null){
       db.runSync("UPDATE appointments SET customer_id=?,service_id=?,date=?,time=? WHERE id=?",Number(customerId),Number(serviceId),date.trim(),time.trim(),editAppointmentId);
+      const savedAppointment=db.getFirstSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, s.title service_title FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id WHERE a.id=?`,editAppointmentId);
+      if(savedAppointment) await scheduleAppointmentReminders(savedAppointment);
       clearForm(); setModal(null); refresh();
       Alert.alert("ویرایش انجام شد","اطلاعات نوبت با موفقیت به‌روزرسانی شد.");
       return;
     }
     db.runSync("INSERT INTO appointments (customer_id,service_id,date,time) VALUES (?,?,?,?)", Number(customerId), Number(serviceId), date.trim(), time.trim());
+    const inserted=db.getFirstSync<{id:number}>("SELECT last_insert_rowid() AS id");
+    const savedAppointment=inserted?.id ? db.getFirstSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, s.title service_title FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id WHERE a.id=?`,inserted.id) : null;
+    if(savedAppointment) await scheduleAppointmentReminders(savedAppointment);
     clearForm(); setModal(null); refresh();
-    Alert.alert("نوبت ثبت شد", "برای ارسال پیامک، نوبت را از فهرست باز کنید.");
+    Alert.alert("نوبت ثبت شد", "یادآورهای نوبت برای ۲۴ ساعت، ۲ ساعت و ۳۰ دقیقه قبل تنظیم شدند.");
   }
   function editAppointment(a: Appointment) {
     setEditAppointmentId(a.id); setEditCustomerId(null); setEditServiceId(null);
@@ -368,8 +389,9 @@ export default function App() {
   function deleteAppointment(a: Appointment) {
     Alert.alert("حذف نوبت","نوبت «"+(a.customer_name||"مشتری")+"» در تاریخ "+jalaliDate(a.date)+" ساعت "+a.time+" حذف شود؟\nسوابق دریافتی مربوط به این نوبت نیز حذف خواهد شد.",[
       {text:"انصراف",style:"cancel"},
-      {text:"حذف نوبت",style:"destructive",onPress:()=>{
-        db.withTransactionSync(()=>{db.runSync("DELETE FROM payments WHERE appointment_id=?",a.id);db.runSync("DELETE FROM appointments WHERE id=?",a.id);});
+      {text:"حذف نوبت",style:"destructive",onPress:async()=>{
+        await cancelAppointmentReminders(a.id);
+        db.withTransactionSync(()=>{db.runSync("DELETE FROM payments WHERE appointment_id=?",a.id);db.runSync("DELETE FROM appointment_reminders WHERE appointment_id=?",a.id);db.runSync("DELETE FROM appointments WHERE id=?",a.id);});
         refresh(); Alert.alert("حذف شد","نوبت و سوابق مالی مرتبط با آن حذف شدند.");
       }}
     ]);
@@ -408,6 +430,59 @@ export default function App() {
     setCustomerId(""); setAppointmentCustomerQuery(""); setServiceId(""); setServiceDropdownOpen(false);
     setEditCustomerId(null); setEditServiceId(null); setEditAppointmentId(null);
   }
+  async function cancelAppointmentReminders(appointmentId: number) {
+    const rows=db.getAllSync<{notification_id:string}>("SELECT notification_id FROM appointment_reminders WHERE appointment_id=?",appointmentId);
+    for(const row of rows) {
+      try { await Notifications.cancelScheduledNotificationAsync(row.notification_id); } catch {}
+    }
+    db.runSync("DELETE FROM appointment_reminders WHERE appointment_id=?",appointmentId);
+  }
+
+  async function scheduleAppointmentReminders(a: Appointment) {
+    await cancelAppointmentReminders(a.id);
+    if(!remindersEnabled || a.status==="لغو" || a.status==="انجام‌شده") return;
+    let permission=await Notifications.getPermissionsAsync();
+    if(!permission.granted) permission=await Notifications.requestPermissionsAsync();
+    if(!permission.granted) {
+      Alert.alert("اجازه اعلان لازم است","برای یادآوری نوبت‌ها، اجازه اعلان را برای نوبتیک فعال کنید.");
+      return;
+    }
+    if(Platform.OS==="android") {
+      await Notifications.setNotificationChannelAsync("appointment-reminders",{
+        name:"یادآور نوبت‌ها",importance:Notifications.AndroidImportance.HIGH,
+        vibrationPattern:[0,250,150,250],lightColor:"#6B3FA0"
+      });
+    }
+    const appointmentAt=new Date(a.date+"T"+a.time+":00");
+    const smsBody=`مشتری گرامی ${a.customer_name||"عزیز"}، یادآوری نوبت شما در سالن ${salonName||"زیبایی"} در تاریخ ${jalaliDate(a.date)} ساعت ${a.time} برای خدمت ${a.service_title||"ثبت‌شده"} است. منتظر دیدار شما هستیم.`;
+    for(const minutesBefore of [1440,120,30]) {
+      const fireAt=new Date(appointmentAt.getTime()-minutesBefore*60*1000);
+      if(fireAt.getTime()<=Date.now()) continue;
+      const notificationId=await Notifications.scheduleNotificationAsync({
+        content:{
+          title:"یادآور نوبتیک",
+          body:`یادآوری نوبت ${a.customer_name||"مشتری"} • ${a.time} — برای آماده‌کردن پیامک، اعلان را لمس کنید.`,
+          data:{type:"sms-reminder",appointmentId:a.id,phone:a.phone||"",smsBody}
+        },
+        trigger:{type:Notifications.SchedulableTriggerInputTypes.DATE,date:fireAt,channelId:"appointment-reminders"}
+      });
+      db.runSync("INSERT INTO appointment_reminders (appointment_id,notification_id,minutes_before) VALUES (?,?,?)",a.id,notificationId,minutesBefore);
+    }
+  }
+
+  async function updateReminderPreference(value: boolean) {
+    setRemindersEnabled(value);
+    await SecureStore.setItemAsync("salon_reminders_enabled",value?"true":"false");
+    if(value) {
+      const upcoming=appointments.filter(a=>a.status!=="لغو"&&a.status!=="انجام‌شده"&&new Date(a.date+"T"+a.time+":00").getTime()>Date.now());
+      for(const appointment of upcoming) await scheduleAppointmentReminders(appointment);
+      Alert.alert("یادآور فعال شد","یادآورهای نوبت‌های آینده تنظیم شدند.");
+    } else {
+      for(const appointment of appointments) await cancelAppointmentReminders(appointment.id);
+      Alert.alert("یادآور غیرفعال شد","یادآورهای زمان‌بندی‌شده لغو شدند.");
+    }
+  }
+
   async function sendReminder(a: Appointment) {
     if (!a.phone) return;
     const message = `مشتری گرامی ${a.customer_name}، نوبت شما در سالن در تاریخ ${a.date} ساعت ${a.time} برای خدمت ${a.service_title} ثبت شده است. منتظر دیدار شما هستیم.`;
@@ -589,6 +664,14 @@ export default function App() {
       {tab === "reports" && <Section title="گزارش‌های سالن"><View style={s.cardActions}><TouchableOpacity style={s.exportButton} onPress={()=>exportReports("html")}><Text style={s.exportText}>خروجی HTML</Text></TouchableOpacity><TouchableOpacity style={s.exportButton} onPress={()=>exportReports("excel")}><Text style={s.exportText}>خروجی Excel</Text></TouchableOpacity></View><View style={s.reportCard}><Text style={s.muted}>تعداد کل مشتریان</Text><Text style={s.reportValue}>{customers.length}</Text></View><View style={s.reportCard}><Text style={s.muted}>تعداد کل نوبت‌ها</Text><Text style={s.reportValue}>{appointments.length}</Text></View><View style={s.reportCard}><Text style={s.muted}>تعداد بدهکاران</Text><Text style={s.reportValue}>{debtors.length}</Text></View><View style={s.reportCard}><Text style={s.muted}>جمع مانده بدهی مشتریان</Text><Text style={s.reportValue}>{money(debtors.reduce((sum,a)=>sum+Math.max(0,(a.price||0)-(a.paid_total||0)),0))}</Text></View><View style={s.reportCard}><Text style={s.muted}>جمع دریافتی واقعی</Text><Text style={s.reportValue}>{money(revenue)}</Text></View><Text style={s.hint}>فهرست بدهکاران؛ با ثبت دریافت بعدی، مانده به‌صورت خودکار محاسبه می‌شود.</Text>{debtors.map(a=><View key={a.id} style={s.listCard}><Text style={s.cardTitle}>{a.customer_name}</Text><Text style={s.muted}>{a.service_title} • مبلغ خدمت: {money(a.price||0)}</Text><Text style={s.debtText}>مانده بدهی: {money(Math.max(0,(a.price||0)-(a.paid_total||0)))}</Text><TouchableOpacity style={s.smsButton} onPress={()=>openPayment(a)}><Text style={s.smsText}>ثبت دریافت وجه</Text></TouchableOpacity></View>)}{!debtors.length&&<Empty text="در حال حاضر مشتری بدهکار وجود ندارد."/>}</Section>}
       {tab === "about" && <Section title="درباره ما"><View style={s.aboutHero}><Image source={require("./assets/salon-icon.png")} style={s.aboutLogo} resizeMode="contain"/><Text style={s.aboutTitle}>مدیریت سالن زیبایی</Text><Text style={s.aboutSubtitle}>همراه هوشمند مدیریت سالن شما</Text><Text style={s.aboutVersion}>نسخه ۱.۰.۰</Text></View><View style={s.aboutCard}><Text style={s.aboutSectionTitle}>معرفی برنامه</Text><Text style={s.aboutBody}>مدیریت سالن زیبایی، ابزاری برای سامان‌دهی نوبت‌ها، مشتریان، خدمات و امور مالی سالن است. با این برنامه می‌توانید زمان‌بندی روزانه را مدیریت کنید، پیامک یادآوری نوبت بفرستید، دریافتی‌ها و بدهی مشتریان را ثبت کنید و گزارش‌های خود را در هر زمان در دسترس داشته باشید.</Text></View><View style={s.aboutCard}><Text style={s.aboutSectionTitle}>اطلاعات سازنده</Text><View style={s.aboutRow}><Text style={s.aboutLabel}>شرکت سازنده</Text><Text style={s.aboutValue}>ترنج رایانه اسپادانا</Text></View><View style={s.aboutRow}><Text style={s.aboutLabel}>توسعه‌دهنده</Text><Text style={s.aboutValue}>کسری یاراحمدی</Text></View><View style={s.aboutRow}><Text style={s.aboutLabel}>تلفن تماس</Text><Text style={s.aboutValue}>۰۹۲۰۲۲۰۹۱۹۰</Text></View><View style={s.aboutRow}><Text style={s.aboutLabel}>نوع برنامه</Text><Text style={s.aboutValue}>مدیریت و نوبت‌دهی سالن زیبایی</Text></View><View style={s.aboutRow}><Text style={s.aboutLabel}>ذخیره اطلاعات</Text><Text style={s.aboutValue}>آفلاین روی دستگاه شما</Text></View></View><Text style={s.aboutFooter}>با ما زیباتر و منظم‌تر بدرخشید ✦</Text></Section>}
       {tab === "settings" && <Section title="تنظیمات و امنیت">
+        <View style={s.listCard}>
+          <View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between"}}>
+            <Text style={s.cardTitle}>یادآور هوشمند نوبت</Text>
+            <Switch value={remindersEnabled} onValueChange={updateReminderPreference} trackColor={{false:"#D8D0DE",true:"#B99AD4"}} thumbColor={remindersEnabled?PURPLE:"#F5F2F7"}/>
+          </View>
+          <Text style={s.muted}>یادآوری با اعلان گوشی در ۲۴ ساعت، ۲ ساعت و ۳۰ دقیقه قبل از نوبت.</Text>
+          <Text style={s.hint}>با لمس اعلان، متن پیامک مشتری در برنامه پیامک آماده می‌شود؛ ارسال نهایی با تأیید شما انجام می‌شود. ارسال خودکار پیامک بدون لمس، به پنل پیامکی و اتصال سرور نیاز دارد.</Text>
+        </View>
         <View style={s.listCard}>
           <Text style={s.cardTitle}>مشخصات سالن</Text>
           <Text style={s.hint}>این اطلاعات در صفحه اصلی و بخش معرفی سالن نمایش داده می‌شوند.</Text>
