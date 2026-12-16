@@ -24,7 +24,8 @@
     "expo-document-picker": "~14.0.7",
     "expo-application": "~7.0.8",
     "tweetnacl": "^1.0.3",
-    "jsrsasign": "^11.1.0"
+    "jsrsasign": "^11.1.0",
+    "expo-notifications": "~0.32.17"
   },
   "devDependencies": {
     "@types/crypto-js": "^4.2.2",
