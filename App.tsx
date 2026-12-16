@@ -161,6 +161,9 @@ export default function App() {
   const [salonPhone, setSalonPhone] = useState("");
   const [salonAddress, setSalonAddress] = useState("");
   const [remindersEnabled, setRemindersEnabled] = useState(true);
+  const [reminderOffsets, setReminderOffsets] = useState<number[]>([1440,120,30]);
+  const [reminderSettingsOpen, setReminderSettingsOpen] = useState(false);
+  const [smsConfirmAppointment, setSmsConfirmAppointment] = useState<Appointment|null>(null);
   const [hasPassword, setHasPassword] = useState(false);
   const [password, setPassword] = useState("");
   const [tab, setTab] = useState<"home"|"customers"|"appointments"|"services"|"reports"|"finance"|"settings"|"about">("home");
@@ -224,7 +227,7 @@ export default function App() {
       if (!serviceCount?.count) {
         DEFAULT_SERVICE_NAMES.forEach(title => db.runSync("INSERT INTO services (title,price,duration) VALUES (?,?,?)", title, 0, 60));
       }
-      const [saved, savedSalonName, savedManagerName, savedSalonPhone, savedSalonAddress, savedTrialStart, savedDevice, savedLicense, savedLastSeen, savedReminders] = await Promise.all([
+      const [saved, savedSalonName, savedManagerName, savedSalonPhone, savedSalonAddress, savedTrialStart, savedDevice, savedLicense, savedLastSeen, savedReminders, savedReminderOffsets] = await Promise.all([
         SecureStore.getItemAsync("salon_password_hash"),
         SecureStore.getItemAsync("salon_profile_name"),
         SecureStore.getItemAsync("salon_profile_manager"),
@@ -234,7 +237,8 @@ export default function App() {
         SecureStore.getItemAsync("salon_device_id"),
         SecureStore.getItemAsync("salon_activation_license"),
         SecureStore.getItemAsync("salon_trial_last_seen"),
-        SecureStore.getItemAsync("salon_reminders_enabled")
+        SecureStore.getItemAsync("salon_reminders_enabled"),
+        SecureStore.getItemAsync("salon_reminder_offsets")
       ]);
       setHasPassword(!!saved);
       setSalonName(savedSalonName || "");
@@ -242,6 +246,7 @@ export default function App() {
       setSalonPhone(savedSalonPhone || "");
       setSalonAddress(savedSalonAddress || "");
       setRemindersEnabled(savedReminders !== "false");
+      try { const parsed=JSON.parse(savedReminderOffsets||"[1440,120,30]"); setReminderOffsets(Array.isArray(parsed)?parsed.filter((v:number)=>[1440,120,30].includes(v)):[1440,120,30]); } catch { setReminderOffsets([1440,120,30]); }
       setActivationPhone(savedSalonPhone || "");
       const stableDeviceId=savedDevice || await Application.getAndroidId() || await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, String(Date.now())+"-"+String(Math.random())+"-"+Platform.OS);
       if(!savedDevice) await SecureStore.setItemAsync("salon_device_id",stableDeviceId);
@@ -377,7 +382,8 @@ export default function App() {
     const savedAppointment=inserted?.id ? db.getFirstSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, s.title service_title FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id WHERE a.id=?`,inserted.id) : null;
     if(savedAppointment) await scheduleAppointmentReminders(savedAppointment);
     clearForm(); setModal(null); refresh();
-    Alert.alert("نوبت ثبت شد", "یادآورهای نوبت برای ۲۴ ساعت، ۲ ساعت و ۳۰ دقیقه قبل تنظیم شدند.");
+    if(savedAppointment?.phone) setSmsConfirmAppointment(savedAppointment);
+    Alert.alert("نوبت ثبت شد", "نوبت با موفقیت ثبت شد.");
   }
   function editAppointment(a: Appointment) {
     setEditAppointmentId(a.id); setEditCustomerId(null); setEditServiceId(null);
@@ -438,7 +444,7 @@ export default function App() {
     db.runSync("DELETE FROM appointment_reminders WHERE appointment_id=?",appointmentId);
   }
 
-  async function scheduleAppointmentReminders(a: Appointment) {
+  async function scheduleAppointmentReminders(a: Appointment, offsets: number[] = reminderOffsets) {
     await cancelAppointmentReminders(a.id);
     if(!remindersEnabled || a.status==="لغو" || a.status==="انجام‌شده") return;
     let permission=await Notifications.getPermissionsAsync();
@@ -455,7 +461,7 @@ export default function App() {
     }
     const appointmentAt=new Date(a.date+"T"+a.time+":00");
     const smsBody=`مشتری گرامی ${a.customer_name||"عزیز"}، یادآوری نوبت شما در سالن ${salonName||"زیبایی"} در تاریخ ${jalaliDate(a.date)} ساعت ${a.time} برای خدمت ${a.service_title||"ثبت‌شده"} است. منتظر دیدار شما هستیم.`;
-    for(const minutesBefore of [1440,120,30]) {
+    for(const minutesBefore of offsets) {
       const fireAt=new Date(appointmentAt.getTime()-minutesBefore*60*1000);
       if(fireAt.getTime()<=Date.now()) continue;
       const notificationId=await Notifications.scheduleNotificationAsync({
@@ -481,6 +487,12 @@ export default function App() {
       for(const appointment of appointments) await cancelAppointmentReminders(appointment.id);
       Alert.alert("یادآور غیرفعال شد","یادآورهای زمان‌بندی‌شده لغو شدند.");
     }
+  }
+
+  async function toggleReminderOffset(minutes: number) {
+    const next=reminderOffsets.includes(minutes)?reminderOffsets.filter(v=>v!==minutes):[...reminderOffsets,minutes].sort((a,b)=>b-a);
+    setReminderOffsets(next); await SecureStore.setItemAsync("salon_reminder_offsets",JSON.stringify(next));
+    for(const appointment of appointments.filter(a=>a.status!=="لغو"&&a.status!=="انجام‌شده")) await scheduleAppointmentReminders(appointment,next);
   }
 
   async function sendReminder(a: Appointment) {
@@ -669,7 +681,9 @@ export default function App() {
             <Text style={s.cardTitle}>یادآور هوشمند نوبت</Text>
             <Switch value={remindersEnabled} onValueChange={updateReminderPreference} trackColor={{false:"#D8D0DE",true:"#B99AD4"}} thumbColor={remindersEnabled?PURPLE:"#F5F2F7"}/>
           </View>
-          <Text style={s.muted}>یادآوری با اعلان گوشی در ۲۴ ساعت، ۲ ساعت و ۳۰ دقیقه قبل از نوبت.</Text>
+          <Text style={s.muted}>یادآوری با اعلان گوشی در زمان‌های انتخابی شما.</Text>
+          <View style={s.cardActions}><TouchableOpacity style={s.editButton} onPress={()=>setReminderSettingsOpen(true)}><Text style={s.paymentText}>تنظیم زمان‌های یادآوری</Text></TouchableOpacity></View>
+          <Text style={s.hint}>زمان‌های فعال: {reminderOffsets.map(v=>v===1440?"۲۴ ساعت":v===120?"۲ ساعت":"۳۰ دقیقه").join("، ")||"هیچ‌کدام"}</Text>
           <Text style={s.hint}>با لمس اعلان، متن پیامک مشتری در برنامه پیامک آماده می‌شود؛ ارسال نهایی با تأیید شما انجام می‌شود. ارسال خودکار پیامک بدون لمس، به پنل پیامکی و اتصال سرور نیاز دارد.</Text>
         </View>
         <View style={s.listCard}>
@@ -755,6 +769,19 @@ export default function App() {
         </View>
       </KeyboardAvoidingView>
     </Modal>
+    <Modal visible={!!smsConfirmAppointment} transparent animationType="fade" onRequestClose={()=>setSmsConfirmAppointment(null)}>
+      <View style={{flex:1,backgroundColor:"rgba(25,15,35,0.58)",justifyContent:"center",padding:22}}><View style={{backgroundColor:"rgba(255,255,255,0.94)",borderRadius:28,padding:22,borderWidth:1,borderColor:"rgba(255,255,255,0.9)",shadowColor:"#281637",shadowOpacity:0.22,shadowRadius:24,elevation:16}}>
+        <Text style={{fontSize:20,fontWeight:"900",color:INK,textAlign:"right",marginBottom:8}}>ارسال پیام تأیید نوبت؟</Text><Text style={{fontSize:13,color:MUTED,textAlign:"right",lineHeight:24}}>نوبت {smsConfirmAppointment?.customer_name||"مشتری"} در تاریخ {smsConfirmAppointment?jalaliDate(smsConfirmAppointment.date):""} ساعت {smsConfirmAppointment?.time||""} ثبت شد. مایلید پیامک تأیید برای مشتری ارسال شود؟</Text>
+        <View style={{flexDirection:"row",gap:10,marginTop:20}}><TouchableOpacity style={{flex:1,padding:14,borderRadius:16,backgroundColor:"rgba(107,63,160,0.12)",alignItems:"center"}} onPress={()=>setSmsConfirmAppointment(null)}><Text style={{color:PURPLE,fontWeight:"900"}}>بعداً</Text></TouchableOpacity><TouchableOpacity style={{flex:1,padding:14,borderRadius:16,backgroundColor:PURPLE,alignItems:"center"}} onPress={()=>{const a=smsConfirmAppointment;setSmsConfirmAppointment(null);if(a)sendReminder(a);}}><Text style={{color:"#FFF",fontWeight:"900"}}>بله، ارسال پیامک</Text></TouchableOpacity></View>
+      </View></View>
+    </Modal>
+    <Modal visible={reminderSettingsOpen} transparent animationType="fade" onRequestClose={()=>setReminderSettingsOpen(false)}>
+      <View style={{flex:1,backgroundColor:"rgba(25,15,35,0.58)",justifyContent:"center",padding:22}}><View style={{backgroundColor:"rgba(255,255,255,0.95)",borderRadius:28,padding:22,borderWidth:1,borderColor:"rgba(255,255,255,0.95)",shadowColor:"#281637",shadowOpacity:0.22,shadowRadius:24,elevation:16}}>
+        <Text style={{fontSize:20,fontWeight:"900",color:INK,textAlign:"right",marginBottom:6}}>تنظیم یادآور نوبت</Text><Text style={{fontSize:12,color:MUTED,textAlign:"right",marginBottom:16}}>زمان‌هایی را که می‌خواهید اعلان دریافت کنید انتخاب کنید.</Text>
+        {([{value:1440,label:"۲۴ ساعت قبل"},{value:120,label:"۲ ساعت قبل"},{value:30,label:"۳۰ دقیقه قبل"}] as const).map(item=><TouchableOpacity key={item.value} onPress={()=>toggleReminderOffset(item.value)} style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between",padding:15,marginBottom:9,borderRadius:16,backgroundColor:reminderOffsets.includes(item.value)?"rgba(107,63,160,0.13)":"rgba(245,242,248,0.85)",borderWidth:1,borderColor:reminderOffsets.includes(item.value)?"rgba(107,63,160,0.4)":"rgba(220,210,230,0.7)"}}><Text style={{fontSize:14,color:INK,fontWeight:"800"}}>{reminderOffsets.includes(item.value)?"✓":"○"}</Text><Text style={{fontSize:14,color:INK,fontWeight:"800"}}>{item.label}</Text></TouchableOpacity>)}
+        <TouchableOpacity style={{marginTop:8,padding:15,borderRadius:16,backgroundColor:PURPLE,alignItems:"center"}} onPress={()=>setReminderSettingsOpen(false)}><Text style={{color:"#FFF",fontWeight:"900"}}>ذخیره و بستن</Text></TouchableOpacity>
+      </View></View>
+    </Modal>
   </SafeAreaView>;
 }
 
@@ -763,7 +790,7 @@ function Section({title,children}:{title:string;children:React.ReactNode}) { ret
 function Quick({title,icon,onPress}:{title:string;icon:string;onPress:()=>void}) { return <TouchableOpacity style={s.quick} onPress={onPress}><Text style={s.quickIcon}>{icon}</Text><Text style={s.quickTitle}>{title}</Text></TouchableOpacity>; }
 function Empty({text}:{text:string}) { return <View style={s.empty}><Text style={s.muted}>{text}</Text></View>; }
 function Field({label,value,onChange,placeholder,keyboard}:{label:string;value:string;onChange:(v:string)=>void;placeholder:string;keyboard?:"numeric"|"phone-pad"|"decimal-pad"}) { return <View style={s.field}><Text style={s.fieldLabel}>{label}</Text><TextInput style={s.input} value={value} onChangeText={onChange} placeholder={placeholder} keyboardType={keyboard||"default"} placeholderTextColor="#A79BAF"/></View>; }
-function AppointmentCard({item,onSms,onPayment,onEdit,onDelete}:{item:Appointment;onSms:()=>void;onPayment:()=>void;onEdit:()=>void;onDelete:()=>void}) { const balance=Math.max(0,(item.price||0)-(item.paid_total||0)); return <View style={s.listCard}><View style={s.cardRow}><Text style={s.cardTitle}>{item.customer_name}</Text><Text style={s.timeTag}>{item.time}</Text></View><Text style={s.muted}>{item.service_title} • {weekdayFa(item.date)}، {jalaliDate(item.date)}</Text><Text style={s.muted}>مبلغ خدمت: {money(item.price||0)} • {item.phone}</Text><Text style={s.muted}>اتمام کار: {item.completed_at||"ثبت نشده"} • دریافتی: {money(item.paid_total||0)}</Text><Text style={balance>0?s.debtText:s.paidText}>{balance>0?"مانده بدهی: "+money(balance):"تسویه کامل"}</Text><View style={s.cardActions}><TouchableOpacity style={s.smsButton} onPress={onSms}><Text style={s.smsText}>ارسال پیامک</Text></TouchableOpacity><TouchableOpacity style={s.paymentButton} onPress={onPayment}><Text style={s.paymentText}>ثبت اتمام / دریافت</Text></TouchableOpacity><TouchableOpacity style={s.editButton} onPress={onEdit}><Text style={s.paymentText}>ویرایش نوبت</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={onDelete}><Text style={s.deleteText}>حذف نوبت</Text></TouchableOpacity></View></View>; }
+function AppointmentCard({item,onSms,onPayment,onEdit,onDelete}:{item:Appointment;onSms:()=>void;onPayment:()=>void;onEdit:()=>void;onDelete:()=>void}) { const balance=Math.max(0,(item.price||0)-(item.paid_total||0)); return <View style={s.listCard}><View style={s.cardRow}><Text style={s.cardTitle}>{item.customer_name}</Text><Text style={s.timeTag}>{item.time}</Text></View><Text style={s.muted}>{item.service_title} • {weekdayFa(item.date)}، {jalaliDate(item.date)}</Text><Text style={s.muted}>مبلغ خدمت: {money(item.price||0)} • {item.phone}</Text><Text style={s.muted}>اتمام کار: {item.completed_at||"ثبت نشده"} • دریافتی: {money(item.paid_total||0)}</Text><Text style={balance>0||!((item.price||0)>0&&(item.paid_total||0)>=(item.price||0))?s.debtText:s.paidText}>{balance>0?"مانده بدهی: "+money(balance):((item.price||0)>0&&(item.paid_total||0)>=(item.price||0)?"تسویه کامل":"پرداخت‌نشده")}</Text><View style={s.cardActions}><TouchableOpacity style={s.smsButton} onPress={onSms}><Text style={s.smsText}>ارسال پیامک</Text></TouchableOpacity><TouchableOpacity style={s.paymentButton} onPress={onPayment}><Text style={s.paymentText}>ثبت اتمام / دریافت</Text></TouchableOpacity><TouchableOpacity style={s.editButton} onPress={onEdit}><Text style={s.paymentText}>ویرایش نوبت</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={onDelete}><Text style={s.deleteText}>حذف نوبت</Text></TouchableOpacity></View></View>; }
 
 const s = StyleSheet.create({
   safe:{flex:1,backgroundColor:BG}, center:{flex:1,alignItems:"center",justifyContent:"center",backgroundColor:BG}, brand:{color:PURPLE,fontSize:18,fontWeight:"800"},
