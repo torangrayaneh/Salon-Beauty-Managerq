@@ -264,7 +264,7 @@ export default function App() {
       if (!serviceCount?.count) {
         DEFAULT_SERVICE_NAMES.forEach(title => db.runSync("INSERT INTO services (title,price,duration) VALUES (?,?,?)", title, 0, 60));
       }
-      const [saved, savedSalonName, savedManagerName, savedSalonPhone, savedSalonAddress, savedSalonCardNumber, savedSalonAccountName, savedSalonMapLink, savedTrialStart, savedDevice, savedLicense, savedLastSeen, savedReminders, savedReminderOffsets] = await Promise.all([
+      const [saved, savedSalonName, savedManagerName, savedSalonPhone, savedSalonAddress, savedSalonCardNumber, savedSalonAccountName, savedSalonMapLink, savedTrialStart, savedDevice, savedLicense, savedLastSeen, savedReminders, savedReminderOffsets, savedLicensePhone] = await Promise.all([
         SecureStore.getItemAsync("salon_password_hash"),
         SecureStore.getItemAsync("salon_profile_name"),
         SecureStore.getItemAsync("salon_profile_manager"),
@@ -278,7 +278,8 @@ export default function App() {
         SecureStore.getItemAsync("salon_activation_license"),
         SecureStore.getItemAsync("salon_trial_last_seen"),
         SecureStore.getItemAsync("salon_reminders_enabled"),
-        SecureStore.getItemAsync("salon_reminder_offsets")
+        SecureStore.getItemAsync("salon_reminder_offsets"),
+        SecureStore.getItemAsync("salon_license_phone")
       ]);
       setHasPassword(!!saved);
       setSalonName(savedSalonName || "");
@@ -290,7 +291,7 @@ export default function App() {
       setSalonMapLink(savedSalonMapLink || "");
       setRemindersEnabled(savedReminders !== "false");
       try { const parsed=JSON.parse(savedReminderOffsets||"[1440,120,30]"); setReminderOffsets(Array.isArray(parsed)?parsed.filter((v:number)=>[1440,120,30].includes(v)):[1440,120,30]); } catch { setReminderOffsets([1440,120,30]); }
-      setActivationPhone(savedSalonPhone || "");
+      setActivationPhone(savedLicensePhone || savedSalonPhone || "");
       const stableDeviceId=savedDevice || await Application.getAndroidId() || await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, String(Date.now())+"-"+String(Math.random())+"-"+Platform.OS);
       if(!savedDevice) await SecureStore.setItemAsync("salon_device_id",stableDeviceId);
       setDeviceId(stableDeviceId);
@@ -301,7 +302,7 @@ export default function App() {
       const lastSeen=Number(savedLastSeen)||now;
       if(now+5*60*1000<lastSeen) setTrialClockInvalid(true);
       await SecureStore.setItemAsync("salon_trial_last_seen",String(Math.max(now,lastSeen)));
-      if(savedLicense && verifySalonLicense(savedLicense,stableDeviceId,savedSalonPhone||"")) setActivated(true);
+      if(savedLicense && verifySalonLicense(savedLicense,stableDeviceId,savedLicensePhone||savedSalonPhone||"")) setActivated(true);
       await refresh();
       setReady(true);
       if (saved) await biometric();
@@ -609,7 +610,7 @@ export default function App() {
     Alert.alert("حذف مشخصات سالن", "اطلاعات ثبت‌شده سالن از این گوشی حذف شود؟ سوابق مشتریان و نوبت‌ها حذف نمی‌شوند.", [
       {text:"انصراف",style:"cancel"},
       {text:"حذف مشخصات",style:"destructive",onPress:async()=>{
-        const keys=["salon_profile_name","salon_profile_manager","salon_profile_phone","salon_profile_address","salon_profile_card_number","salon_profile_account_name","salon_profile_map_link"];
+        const keys=["salon_profile_name","salon_profile_manager","salon_profile_address","salon_profile_card_number","salon_profile_account_name","salon_profile_map_link"];
         await Promise.all(keys.map(key=>SecureStore.deleteItemAsync(key)));
         setSalonName("");setManagerName("");setSalonPhone("");setSalonAddress("");setSalonCardNumber("");setSalonAccountName("");setSalonMapLink("");
         setProfileEditing(false);
@@ -777,7 +778,7 @@ export default function App() {
       const normalized=activationPhone.replace(/[^0-9]/g,"");
       if(normalized.length<10) return Alert.alert("شماره نامعتبر","شماره تلفن مدیر را کامل وارد کنید.");
       if(!verifySalonLicense(activationCode,deviceId,activationPhone)) return Alert.alert("کد نامعتبر","این کد برای شناسه این گوشی و شماره مدیر صادر نشده است.");
-      await Promise.all([SecureStore.setItemAsync("salon_activation_license",activationCode.trim()),SecureStore.setItemAsync("salon_profile_phone",activationPhone.trim())]);
+      await Promise.all([SecureStore.setItemAsync("salon_activation_license",activationCode.trim()),SecureStore.setItemAsync("salon_profile_phone",activationPhone.trim()),SecureStore.setItemAsync("salon_license_phone",activationPhone.trim())]);
       setSalonPhone(activationPhone.trim());setActivated(true);Alert.alert("فعال‌سازی موفق","برنامه برای این گوشی و مدیر فعال شد.");
     }}><Text style={s.primaryText}>فعال‌سازی برنامه</Text></TouchableOpacity>
     <Text selectable style={s.lockProfileText}>شناسه دستگاه: {deviceId}</Text>
