@@ -326,8 +326,8 @@ export default function App() {
   async function refresh() {
     setCustomers(db.getAllSync<Customer>("SELECT * FROM customers ORDER BY name"));
     setServices(db.getAllSync<Service>("SELECT * FROM services ORDER BY title"));
-    setAppointments(db.getAllSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, s.title service_title, s.price,
-      COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.appointment_id=a.id),0) paid_total, s.duration
+    setAppointments(db.getAllSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, COALESCE(NULLIF(a.service_title,''),s.title) service_title, COALESCE(a.price,s.price) price,
+      COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.appointment_id=a.id),0) paid_total, COALESCE(a.duration,s.duration) duration
       FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id
       ORDER BY a.date DESC, a.time DESC`));
     setExpenses(db.getAllSync<Expense>("SELECT * FROM expenses ORDER BY date DESC, id DESC"));
