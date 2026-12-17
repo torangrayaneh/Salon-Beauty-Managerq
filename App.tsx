@@ -29,6 +29,7 @@ const fromMinutes = (minutes: number) => String(Math.floor(minutes/60)).padStart
 function buildDayTimeline(items: Appointment[], dayDate?: string, now: Date = new Date()): DaySegment[] {
   const opening=7*60, closing=24*60;
   const isToday=dayDate===localISO(now);
+  const isPastDay=!!dayDate && dayDate<localISO(now);
   const current=now.getHours()*60+now.getMinutes();
   const booked=items
     .filter(a=>a.status!=="لغو")
@@ -48,7 +49,7 @@ function buildDayTimeline(items: Appointment[], dayDate?: string, now: Date = ne
     if(end<=start) continue;
     // A booked appointment always takes precedence over elapsed/free time.
     const booking=booked.find(x=>x.start<end&&x.end>start);
-    const kind:DaySegment["kind"]=booking ? "busy" : (isToday&&end<=current ? "past" : "free");
+    const kind:DaySegment["kind"]=booking ? "busy" : ((isPastDay || (isToday&&end<=current)) ? "past" : "free");
     const previous=result[result.length-1];
     if(previous&&previous.kind===kind&&((kind!=="busy")||previous.appointment?.id===booking?.a.id)&&toMinutes(previous.end)===start){
       previous.end=fromMinutes(end);
@@ -426,7 +427,8 @@ export default function App() {
     const selectedAt=new Date(date.trim()+"T"+time.trim()+":00");
     if(!Number.isFinite(selectedAt.getTime()) || selectedAt.getTime()<=Date.now()) return Alert.alert("زمان گذشته", "ثبت یا ویرایش نوبت در زمان گذشته امکان‌پذیر نیست. لطفاً ساعت فعلی یا یک زمان آینده را انتخاب کنید.");
     const selectedService=services.find(v=>String(v.id)===serviceId);
-    const selectedDuration=Math.max(30,Number(selectedService?.duration)||60);
+    if(!selectedService) return Alert.alert("خدمت نامعتبر","لطفاً یک خدمت معتبر از فهرست انتخاب کنید.");
+    const selectedDuration=Math.max(30,Number(selectedService.duration)||60);
     const start=toMinutes(time), end=start+selectedDuration;
     if(start<420 || start>=1440 || end>1440) return Alert.alert("بازه نامعتبر","ساعت شروع باید بین ۰۷:۰۰ تا ۲۳:۳۰ باشد و مدت خدمت باید حداکثر تا ساعت ۲۴:۰۰ پایان یابد.");
     const conflict=appointments.some(a=>a.id!==editAppointmentId&&a.date===date&&a.status!=="لغو"&&start<toMinutes(a.time)+Math.max(30,a.duration||60)&&end>toMinutes(a.time));
@@ -451,7 +453,9 @@ export default function App() {
     setEditAppointmentId(a.id); setEditCustomerId(null); setEditServiceId(null);
     setCustomerId(String(a.customer_id)); setAppointmentCustomerQuery(a.customer_name||"");
     setServiceId(String(a.service_id)); setDate(a.date); setTime(a.time);
-    const dayDiff=Math.floor((new Date(a.date+"T12:00:00").getTime()-new Date(localISO(new Date())+"T12:00:00").getTime())/(7*86400000));
+    const selectedWeek=new Date(a.date+"T12:00:00"); selectedWeek.setDate(selectedWeek.getDate()-((selectedWeek.getDay()+1)%7));
+    const currentWeek=new Date(); currentWeek.setHours(12,0,0,0); currentWeek.setDate(currentWeek.getDate()-((currentWeek.getDay()+1)%7));
+    const dayDiff=Math.round((selectedWeek.getTime()-currentWeek.getTime())/(7*86400000));
     setWeekOffset(dayDiff); setModal("appointment");
   }
   function deleteAppointment(a: Appointment) {
@@ -725,7 +729,7 @@ export default function App() {
         { text: "انصراف", style: "cancel" },
         { text: "بازیابی", style: "destructive", onPress: async () => {
           try {
-            await Notifications.cancelAllScheduledNotificationsAsync();
+            try { await Notifications.cancelAllScheduledNotificationsAsync(); } catch {}
             db.withTransactionSync(() => {
               db.runSync("DELETE FROM payments");
               db.runSync("DELETE FROM expenses");
