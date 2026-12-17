@@ -160,6 +160,7 @@ export default function App() {
   const [managerName, setManagerName] = useState("");
   const [salonPhone, setSalonPhone] = useState("");
   const [salonAddress, setSalonAddress] = useState("");
+  const [backupBusy, setBackupBusy] = useState(false);
   const [remindersEnabled, setRemindersEnabled] = useState(true);
   const [reminderOffsets, setReminderOffsets] = useState<number[]>([1440,120,30]);
   const [reminderSettingsOpen, setReminderSettingsOpen] = useState(false);
@@ -535,78 +536,64 @@ export default function App() {
   }
 
   async function backup() {
+    if (backupBusy) return;
+    setBackupBusy(true);
     try {
-      const pass = await SecureStore.getItemAsync("salon_password_hash");
-      if (!pass) return Alert.alert("پشتیبان‌گیری", "ابتدا رمز اصلی را تنظیم کنید.");
       const payload = {
-        format: "nobtik-backup",
-        version: 2,
-        createdAt: new Date().toISOString(),
-        customers: db.getAllSync("SELECT * FROM customers"),
-        services: db.getAllSync("SELECT * FROM services"),
-        appointments: db.getAllSync("SELECT * FROM appointments"),
-        payments: db.getAllSync("SELECT * FROM payments"),
-        expenses: db.getAllSync("SELECT * FROM expenses"),
-        expenseCategories: db.getAllSync("SELECT * FROM expense_categories")
+        format: "nobtik-backup", version: 3, createdAt: new Date().toISOString(),
+        customers: await db.getAllAsync("SELECT * FROM customers"),
+        services: await db.getAllAsync("SELECT * FROM services"),
+        appointments: await db.getAllAsync("SELECT * FROM appointments"),
+        payments: await db.getAllAsync("SELECT * FROM payments"),
+        expenses: await db.getAllAsync("SELECT * FROM expenses"),
+        expenseCategories: await db.getAllAsync("SELECT * FROM expense_categories")
       };
-      // Obtain cryptographically secure salt and IV from Expo's native crypto API.
-      const saltBytes = await Crypto.getRandomBytesAsync(16);
-      const ivBytes = await Crypto.getRandomBytesAsync(16);
-      const salt = CryptoJS.lib.WordArray.create(Array.from(saltBytes).reduce((words, byte, index) => {
-        words[index >>> 2] = (words[index >>> 2] || 0) | (byte << (24 - (index % 4) * 8));
-        return words;
-      }, [] as number[]), saltBytes.length);
-      const iv = CryptoJS.lib.WordArray.create(Array.from(ivBytes).reduce((words, byte, index) => {
-        words[index >>> 2] = (words[index >>> 2] || 0) | (byte << (24 - (index % 4) * 8));
-        return words;
-      }, [] as number[]), ivBytes.length);
-      const key = CryptoJS.PBKDF2(pass, salt, { keySize: 256 / 32, iterations: 120000, hasher: CryptoJS.algo.SHA256 });
-      const cipher = CryptoJS.AES.encrypt(JSON.stringify(payload), key, {
-        iv, mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7
-      });
-      const encrypted = "NOBTIK2:" + CryptoJS.enc.Base64.stringify(salt) + ":" +
-        CryptoJS.enc.Base64.stringify(iv) + ":" + cipher.ciphertext.toString(CryptoJS.enc.Base64);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const json = JSON.stringify(payload);
       const directory = FileSystem.documentDirectory || FileSystem.cacheDirectory;
       if (!directory) throw new Error("مسیر ذخیره‌سازی در گوشی در دسترس نیست.");
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-      const uri = directory + "Nobtik-Backup-" + stamp + ".enc";
-      await FileSystem.writeAsStringAsync(uri, encrypted, { encoding: FileSystem.EncodingType.UTF8 });
+      const uri = directory + "Nobtik-Backup-" + stamp + ".json";
+      await FileSystem.writeAsStringAsync(uri, json, { encoding: FileSystem.EncodingType.UTF8 });
       const info = await FileSystem.getInfoAsync(uri);
       if (!info.exists || !info.size) throw new Error("فایل پشتیبان ساخته نشد؛ فضای ذخیره‌سازی گوشی را بررسی کنید.");
-      if (!(await Sharing.isAvailableAsync())) {
-        Alert.alert("پشتیبان آماده شد", "فایل رمزگذاری‌شده در حافظه برنامه ذخیره شد، اما اشتراک‌گذاری در این دستگاه در دسترس نیست.");
-        return;
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, { mimeType: "application/json", dialogTitle: "ذخیره یا ارسال فایل پشتیبان نوبتیک" });
+      } else {
+        Alert.alert("پشتیبان آماده شد", "فایل JSON در حافظه برنامه ذخیره شد.");
       }
-      await Sharing.shareAsync(uri, { mimeType: "application/octet-stream", dialogTitle: "ذخیره یا ارسال فایل پشتیبان نوبتیک" });
     } catch (e) {
       Alert.alert("خطا در پشتیبان‌گیری", e instanceof Error ? e.message : String(e));
+    } finally {
+      setBackupBusy(false);
     }
   }
 
 
   async function restoreBackup() {
     try {
-      const pass = await SecureStore.getItemAsync("salon_password_hash");
-      if (!pass) return Alert.alert("بازیابی", "ابتدا رمز اصلی را تنظیم کنید.");
       const picked = await DocumentPicker.getDocumentAsync({ type: ["*/*"], copyToCacheDirectory: true });
       if (picked.canceled || !picked.assets?.[0]) return;
-      const encrypted = await FileSystem.readAsStringAsync(picked.assets[0].uri);
-      let plain = "";
-      if (encrypted.startsWith("NOBTIK2:")) {
-        const parts = encrypted.trim().split(":");
-        if (parts.length !== 4) throw new Error("ساختار فایل پشتیبان معتبر نیست.");
-        const salt = CryptoJS.enc.Base64.parse(parts[1]);
-        const iv = CryptoJS.enc.Base64.parse(parts[2]);
-        const ciphertext = CryptoJS.enc.Base64.parse(parts[3]);
-        const key = CryptoJS.PBKDF2(pass, salt, { keySize: 256 / 32, iterations: 120000, hasher: CryptoJS.algo.SHA256 });
-        plain = CryptoJS.AES.decrypt({ ciphertext } as CryptoJS.lib.CipherParams, key, {
-          iv, mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7
-        }).toString(CryptoJS.enc.Utf8);
-      } else {
-        // Backward compatibility for backups created by previous app versions.
-        plain = CryptoJS.AES.decrypt(encrypted, pass).toString(CryptoJS.enc.Utf8);
+      const fileContent = await FileSystem.readAsStringAsync(picked.assets[0].uri);
+      let plain = fileContent;
+      if (!fileContent.trim().startsWith("{")) {
+        const pass = await SecureStore.getItemAsync("salon_password_hash");
+        if (!pass) throw new Error("این فایل پشتیبان قدیمی و رمزگذاری‌شده است؛ برای بازیابی آن رمز اصلی لازم است.");
+        if (fileContent.startsWith("NOBTIK2:")) {
+          const parts = fileContent.trim().split(":");
+          if (parts.length !== 4) throw new Error("ساختار فایل پشتیبان معتبر نیست.");
+          const salt = CryptoJS.enc.Base64.parse(parts[1]);
+          const iv = CryptoJS.enc.Base64.parse(parts[2]);
+          const ciphertext = CryptoJS.enc.Base64.parse(parts[3]);
+          const key = CryptoJS.PBKDF2(pass, salt, { keySize: 256 / 32, iterations: 120000, hasher: CryptoJS.algo.SHA256 });
+          plain = CryptoJS.AES.decrypt({ ciphertext } as CryptoJS.lib.CipherParams, key, {
+            iv, mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7
+          }).toString(CryptoJS.enc.Utf8);
+        } else {
+          plain = CryptoJS.AES.decrypt(fileContent, pass).toString(CryptoJS.enc.Utf8);
+        }
       }
-      if (!plain) throw new Error("رمزگشایی فایل ناموفق بود؛ رمز یا فایل پشتیبان معتبر نیست.");
+      if (!plain) throw new Error("فایل پشتیبان قابل خواندن نیست یا رمز فایل قدیمی اشتباه است.");
       const data = JSON.parse(plain) as { customers: Customer[]; services: Service[]; appointments: Appointment[]; payments?: {id:number;appointment_id:number;amount:number;method:string;paid_at:string}[]; expenses?: Expense[]; expenseCategories?: {id:number;title:string}[] };
       if (!Array.isArray(data.customers) || !Array.isArray(data.services) || !Array.isArray(data.appointments)) throw new Error("ساختار فایل پشتیبان معتبر نیست.");
       Alert.alert("تأیید بازیابی", "اطلاعات فعلی با اطلاعات فایل پشتیبان جایگزین می‌شود. ادامه می‌دهید؟", [
@@ -633,7 +620,7 @@ export default function App() {
           } catch (e) { Alert.alert("خطا در بازیابی", String(e)); }
         }}
       ]);
-    } catch (e) { Alert.alert("خطا در بازیابی", String(e)); }
+    } catch (e) { Alert.alert("خطا در بازیابی", e instanceof Error ? e.message : String(e)); }
   }
 
   const today = localISO(new Date());
@@ -752,7 +739,7 @@ export default function App() {
           <Field label="آدرس سالن" value={salonAddress} onChange={setSalonAddress} placeholder="نشانی کامل سالن"/>
           <TouchableOpacity style={s.saveProfileButton} onPress={saveSalonProfile}><Text style={s.primaryText}>ذخیره مشخصات سالن</Text></TouchableOpacity>
         </View>
-        <View style={s.listCard}><Text style={s.cardTitle}>ذخیره‌سازی آفلاین</Text><Text style={s.muted}>اطلاعات مشتریان، خدمات و نوبت‌ها روی همین گوشی نگهداری می‌شود.</Text></View><TouchableOpacity style={s.listCard} onPress={()=>setTab("about")}><Text style={s.cardTitle}>درباره ما</Text><Text style={s.muted}>معرفی برنامه، شرکت سازنده و اطلاعات نسخه</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={backup}><Text style={s.cardTitle}>پشتیبان‌گیری رمزگذاری‌شده</Text><Text style={s.muted}>ساخت فایل رمزگذاری‌شده و اشتراک‌گذاری آن</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={restoreBackup}><Text style={s.cardTitle}>بازیابی پشتیبان</Text><Text style={s.muted}>انتخاب فایل پشتیبان؛ اطلاعات فعلی پس از تأیید جایگزین می‌شود</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={() => { setLocked(true); setTab("home"); }}><Text style={s.cardTitle}>قفل کردن برنامه</Text><Text style={s.muted}>برای خروج امن از محیط مدیریت</Text></TouchableOpacity><Text style={s.hint}>برای امنیت بیشتر، در شروع برنامه احراز هویت اثر انگشت فعال می‌شود و رمز اصلی نیز به‌عنوان راه جایگزین در دسترس است.</Text></Section>}
+        <View style={s.listCard}><Text style={s.cardTitle}>ذخیره‌سازی آفلاین</Text><Text style={s.muted}>اطلاعات مشتریان، خدمات و نوبت‌ها روی همین گوشی نگهداری می‌شود.</Text></View><TouchableOpacity style={s.listCard} onPress={()=>setTab("about")}><Text style={s.cardTitle}>درباره ما</Text><Text style={s.muted}>معرفی برنامه، شرکت سازنده و اطلاعات نسخه</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={backup} disabled={backupBusy}><Text style={s.cardTitle}>{backupBusy?"در حال تهیه پشتیبان...":"پشتیبان‌گیری ساده"}</Text><Text style={s.muted}>{backupBusy?"لطفاً تا پایان ذخیره فایل برنامه را نبندید.":"ساخت فایل JSON و اشتراک‌گذاری آن؛ بدون رمزنگاری و بدون نیاز به رمز اصلی"}</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={restoreBackup}><Text style={s.cardTitle}>بازیابی پشتیبان</Text><Text style={s.muted}>انتخاب فایل پشتیبان؛ اطلاعات فعلی پس از تأیید جایگزین می‌شود</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={() => { setLocked(true); setTab("home"); }}><Text style={s.cardTitle}>قفل کردن برنامه</Text><Text style={s.muted}>برای خروج امن از محیط مدیریت</Text></TouchableOpacity><Text style={s.hint}>برای امنیت بیشتر، در شروع برنامه احراز هویت اثر انگشت فعال می‌شود و رمز اصلی نیز به‌عنوان راه جایگزین در دسترس است.</Text></Section>}
     </ScrollView>
     <View style={s.navOuter}><View style={s.navFloating}><TouchableOpacity style={s.navItem} onPress={()=>setTab("home")}><Text style={[s.navIcon,tab==="home"&&s.navActive]}>⌂</Text><Text style={[s.navLabel,tab==="home"&&s.navActive]}>خانه</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("appointments")}><Text style={[s.navIcon,tab==="appointments"&&s.navActive]}>◷</Text><Text style={[s.navLabel,tab==="appointments"&&s.navActive]}>نوبت‌ها</Text></TouchableOpacity><TouchableOpacity style={s.navAdd} onPress={()=>{setEditAppointmentId(null);setCustomerId("");setServiceId("");setDate(localISO(new Date()));setTime("10:00");setModal("appointment");}}><Text style={s.navAddIcon}>＋</Text><Text style={s.navAddLabel}>ثبت نوبت</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("customers")}><Text style={[s.navIcon,tab==="customers"&&s.navActive]}>♙</Text><Text style={[s.navLabel,tab==="customers"&&s.navActive]}>مشتریان</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("settings")}><Text style={[s.navIcon,tab==="settings"&&s.navActive]}>⚙</Text><Text style={[s.navLabel,tab==="settings"&&s.navActive]}>پروفایل</Text></TouchableOpacity></View></View>
 
