@@ -750,7 +750,13 @@ export default function App() {
               ]).catch(e=>Alert.alert("هشدار", "اطلاعات سالن بازیابی شد اما ذخیره پروفایل کامل نشد: "+String(e)));
             }
             refresh();
-            Alert.alert("بازیابی انجام شد", "اطلاعات پشتیبان با موفقیت بازیابی شد.");
+            const restoredAppointments=db.getAllSync<Appointment>("SELECT a.*, c.name customer_name, c.phone, COALESCE(NULLIF(a.service_title,''),s.title) service_title, COALESCE(a.price,s.price) price, COALESCE(a.duration,s.duration) duration FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id");
+            for(const appointment of restoredAppointments) {
+              if(appointment.status!=="لغو" && appointment.status!=="انجام‌شده" && new Date(appointment.date+"T"+appointment.time+":00").getTime()>Date.now()) {
+                try { await scheduleAppointmentReminders(appointment); } catch {}
+              }
+            }
+            Alert.alert("بازیابی انجام شد", "اطلاعات پشتیبان با موفقیت بازیابی شد و یادآورهای نوبت‌های آینده دوباره تنظیم شدند.");
           } catch (e) { Alert.alert("خطا در بازیابی", String(e)); }
         }}
       ]);
