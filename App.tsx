@@ -160,6 +160,9 @@ export default function App() {
   const [managerName, setManagerName] = useState("");
   const [salonPhone, setSalonPhone] = useState("");
   const [salonAddress, setSalonAddress] = useState("");
+  const [salonCardNumber, setSalonCardNumber] = useState("");
+  const [salonMapLink, setSalonMapLink] = useState("");
+  const [salonInfoShareType, setSalonInfoShareType] = useState<"card"|"location"|null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   const [remindersEnabled, setRemindersEnabled] = useState(true);
   const [reminderOffsets, setReminderOffsets] = useState<number[]>([1440,120,30]);
@@ -228,12 +231,14 @@ export default function App() {
       if (!serviceCount?.count) {
         DEFAULT_SERVICE_NAMES.forEach(title => db.runSync("INSERT INTO services (title,price,duration) VALUES (?,?,?)", title, 0, 60));
       }
-      const [saved, savedSalonName, savedManagerName, savedSalonPhone, savedSalonAddress, savedTrialStart, savedDevice, savedLicense, savedLastSeen, savedReminders, savedReminderOffsets] = await Promise.all([
+      const [saved, savedSalonName, savedManagerName, savedSalonPhone, savedSalonAddress, savedSalonCardNumber, savedSalonMapLink, savedTrialStart, savedDevice, savedLicense, savedLastSeen, savedReminders, savedReminderOffsets] = await Promise.all([
         SecureStore.getItemAsync("salon_password_hash"),
         SecureStore.getItemAsync("salon_profile_name"),
         SecureStore.getItemAsync("salon_profile_manager"),
         SecureStore.getItemAsync("salon_profile_phone"),
         SecureStore.getItemAsync("salon_profile_address"),
+        SecureStore.getItemAsync("salon_profile_card_number"),
+        SecureStore.getItemAsync("salon_profile_map_link"),
         SecureStore.getItemAsync("salon_trial_started_at"),
         SecureStore.getItemAsync("salon_device_id"),
         SecureStore.getItemAsync("salon_activation_license"),
@@ -246,6 +251,8 @@ export default function App() {
       setManagerName(savedManagerName || "");
       setSalonPhone(savedSalonPhone || "");
       setSalonAddress(savedSalonAddress || "");
+      setSalonCardNumber(savedSalonCardNumber || "");
+      setSalonMapLink(savedSalonMapLink || "");
       setRemindersEnabled(savedReminders !== "false");
       try { const parsed=JSON.parse(savedReminderOffsets||"[1440,120,30]"); setReminderOffsets(Array.isArray(parsed)?parsed.filter((v:number)=>[1440,120,30].includes(v)):[1440,120,30]); } catch { setReminderOffsets([1440,120,30]); }
       setActivationPhone(savedSalonPhone || "");
@@ -504,13 +511,35 @@ export default function App() {
     const result = await SMS.sendSMSAsync([a.phone], message);
     if (result.result === "sent") Alert.alert("پیامک", "پیامک ارسال شد.");
   }
+  async function sendSalonInfoToCustomer(customer: Customer) {
+    const phoneNumber = customer.phone?.trim();
+    if (!phoneNumber) return Alert.alert("شماره تماس موجود نیست", "برای این مشتری شماره تلفن ثبت نشده است.");
+    let message = "";
+    if (salonInfoShareType === "card") {
+      const digits = salonCardNumber.replace(/[^0-9]/g, "");
+      if (digits.length !== 16) return Alert.alert("شماره کارت نامعتبر", "شماره کارت سالن باید ۱۶ رقم باشد.");
+      message = "مشتری گرامی " + customer.name + "، جهت پرداخت هزینه خدمات سالن " + salonName + " می‌توانید مبلغ را به شماره کارت زیر واریز کنید:\n" + digits + "\nبه نام: " + (managerName || "مدیریت سالن");
+    } else if (salonInfoShareType === "location") {
+      if (!salonAddress.trim() || !salonMapLink.trim()) return Alert.alert("اطلاعات ناقص", "آدرس کامل و لینک موقعیت مکانی سالن را ابتدا در اطلاعات سالن ثبت کنید.");
+      message = "مشتری گرامی " + customer.name + "، آدرس سالن " + salonName + ":\n" + salonAddress.trim() + "\nموقعیت مکانی روی نقشه:\n" + salonMapLink.trim();
+    } else return;
+    try {
+      if (!(await SMS.isAvailableAsync())) return Alert.alert("پیامک در دسترس نیست", "امکان باز کردن برنامه پیامک روی این دستگاه فراهم نیست.");
+      const result = await SMS.sendSMSAsync([phoneNumber], message);
+      if (result.result === "sent") Alert.alert("پیامک", "پیام برای مشتری ارسال شد.");
+    } catch (e) { Alert.alert("خطا در ارسال", String(e)); }
+    finally { setSalonInfoShareType(null); }
+  }
+
   async function saveSalonProfile() {
     try {
       await Promise.all([
         SecureStore.setItemAsync("salon_profile_name", salonName.trim()),
         SecureStore.setItemAsync("salon_profile_manager", managerName.trim()),
         SecureStore.setItemAsync("salon_profile_phone", salonPhone.trim()),
-        SecureStore.setItemAsync("salon_profile_address", salonAddress.trim())
+        SecureStore.setItemAsync("salon_profile_address", salonAddress.trim()),
+        SecureStore.setItemAsync("salon_profile_card_number", salonCardNumber.replace(/[^0-9]/g, "")),
+        SecureStore.setItemAsync("salon_profile_map_link", salonMapLink.trim())
       ]);
       Alert.alert("ذخیره شد", "مشخصات سالن با موفقیت ذخیره شد.");
     } catch (e) {
@@ -541,6 +570,7 @@ export default function App() {
     try {
       const payload = {
         format: "nobtik-backup", version: 3, createdAt: new Date().toISOString(),
+        salonProfile: { name: salonName, manager: managerName, phone: salonPhone, address: salonAddress, cardNumber: salonCardNumber, mapLink: salonMapLink },
         customers: await db.getAllAsync("SELECT * FROM customers"),
         services: await db.getAllAsync("SELECT * FROM services"),
         appointments: await db.getAllAsync("SELECT * FROM appointments"),
@@ -596,7 +626,7 @@ export default function App() {
         }
       }
       if (!plain) throw new Error("فایل پشتیبان قابل خواندن نیست یا رمز فایل قدیمی اشتباه است.");
-      const data = JSON.parse(plain) as { customers: Customer[]; services: Service[]; appointments: Appointment[]; payments?: {id:number;appointment_id:number;amount:number;method:string;paid_at:string}[]; expenses?: Expense[]; expenseCategories?: {id:number;title:string}[] };
+      const data = JSON.parse(plain) as { salonProfile?: {name?:string;manager?:string;phone?:string;address?:string;cardNumber?:string;mapLink?:string}; customers: Customer[]; services: Service[]; appointments: Appointment[]; payments?: {id:number;appointment_id:number;amount:number;method:string;paid_at:string}[]; expenses?: Expense[]; expenseCategories?: {id:number;title:string}[] };
       if (!Array.isArray(data.customers) || !Array.isArray(data.services) || !Array.isArray(data.appointments)) throw new Error("ساختار فایل پشتیبان معتبر نیست.");
       Alert.alert("تأیید بازیابی", "اطلاعات فعلی با اطلاعات فایل پشتیبان جایگزین می‌شود. ادامه می‌دهید؟", [
         { text: "انصراف", style: "cancel" },
@@ -617,6 +647,13 @@ export default function App() {
               (data.expenses||[]).forEach(e=>db.runSync("INSERT INTO expenses (id,title,amount,date,note) VALUES (?,?,?,?,?)",e.id,e.title,e.amount,e.date,e.note||""));
               DEFAULT_EXPENSE_TITLES.forEach(title=>db.runSync("INSERT OR IGNORE INTO expense_categories (title) VALUES (?)",title));
             });
+            if (data.salonProfile) {
+              const profile=data.salonProfile;
+              setSalonName(profile.name||""); setManagerName(profile.manager||""); setSalonPhone(profile.phone||""); setSalonAddress(profile.address||""); setSalonCardNumber(profile.cardNumber||""); setSalonMapLink(profile.mapLink||"");
+              Promise.all([
+                SecureStore.setItemAsync("salon_profile_name",profile.name||""), SecureStore.setItemAsync("salon_profile_manager",profile.manager||""), SecureStore.setItemAsync("salon_profile_phone",profile.phone||""), SecureStore.setItemAsync("salon_profile_address",profile.address||""), SecureStore.setItemAsync("salon_profile_card_number",profile.cardNumber||""), SecureStore.setItemAsync("salon_profile_map_link",profile.mapLink||"")
+              ]).catch(e=>Alert.alert("هشدار", "اطلاعات سالن بازیابی شد اما ذخیره پروفایل کامل نشد: "+String(e)));
+            }
             refresh();
             Alert.alert("بازیابی انجام شد", "اطلاعات پشتیبان با موفقیت بازیابی شد.");
           } catch (e) { Alert.alert("خطا در بازیابی", String(e)); }
@@ -739,7 +776,11 @@ export default function App() {
           <Field label="نام مدیریت" value={managerName} onChange={setManagerName} placeholder="نام مدیر یا مدیریت"/>
           <Field label="شماره تلفن" value={salonPhone} onChange={setSalonPhone} placeholder="شماره تماس سالن" keyboard="phone-pad"/>
           <Field label="آدرس سالن" value={salonAddress} onChange={setSalonAddress} placeholder="نشانی کامل سالن"/>
+          <Field label="شماره کارت بانکی سالن (۱۶ رقم)" value={salonCardNumber} onChange={setSalonCardNumber} placeholder="شماره کارت جهت واریز هزینه خدمات" keyboard="numeric"/>
+          <Field label="لینک موقعیت مکانی سالن (Google Maps)" value={salonMapLink} onChange={setSalonMapLink} placeholder="لینک اشتراک‌گذاری موقعیت در نقشه"/>
+          <Text style={s.hint}>برای ثبت لوکیشن، در Google Maps محل سالن را انتخاب کنید، گزینه اشتراک‌گذاری را بزنید و لینک را اینجا وارد کنید.</Text>
           <TouchableOpacity style={s.saveProfileButton} onPress={saveSalonProfile}><Text style={s.primaryText}>ذخیره مشخصات سالن</Text></TouchableOpacity>
+          <View style={{flexDirection:"row",gap:10,marginTop:12}}><TouchableOpacity style={[s.saveProfileButton,{flex:1,marginTop:0,backgroundColor:"#315C91"}]} onPress={()=>setSalonInfoShareType("card")}><Text style={s.primaryText}>ارسال شماره کارت</Text></TouchableOpacity><TouchableOpacity style={[s.saveProfileButton,{flex:1,marginTop:0,backgroundColor:"#27836B"}]} onPress={()=>setSalonInfoShareType("location")}><Text style={s.primaryText}>ارسال آدرس و لوکیشن</Text></TouchableOpacity></View>
         </View>
         <View style={s.listCard}><Text style={s.cardTitle}>ذخیره‌سازی آفلاین</Text><Text style={s.muted}>اطلاعات مشتریان، خدمات و نوبت‌ها روی همین گوشی نگهداری می‌شود.</Text></View><TouchableOpacity style={s.listCard} onPress={()=>setTab("about")}><Text style={s.cardTitle}>درباره ما</Text><Text style={s.muted}>معرفی برنامه، شرکت سازنده و اطلاعات نسخه</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={backup} disabled={backupBusy}><Text style={s.cardTitle}>{backupBusy?"در حال تهیه پشتیبان...":"پشتیبان‌گیری ساده"}</Text><Text style={s.muted}>{backupBusy?"لطفاً تا پایان ذخیره فایل برنامه را نبندید.":"ذخیره مستقیم فایل پشتیبان در حافظه داخلی گوشی؛ بدون ارسال و بدون رمزنگاری"}</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={restoreBackup}><Text style={s.cardTitle}>بازیابی پشتیبان</Text><Text style={s.muted}>انتخاب فایل پشتیبان؛ اطلاعات فعلی پس از تأیید جایگزین می‌شود</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={() => { setLocked(true); setTab("home"); }}><Text style={s.cardTitle}>قفل کردن برنامه</Text><Text style={s.muted}>برای خروج امن از محیط مدیریت</Text></TouchableOpacity><Text style={s.hint}>برای امنیت بیشتر، در شروع برنامه احراز هویت اثر انگشت فعال می‌شود و رمز اصلی نیز به‌عنوان راه جایگزین در دسترس است.</Text></Section>}
     </ScrollView>
