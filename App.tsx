@@ -781,7 +781,7 @@ export default function App() {
   const expenseTotal=expenses.reduce((sum,e)=>sum+e.amount,0);
   const netBalance=revenue-expenseTotal;
   const monthKey=jalaliMonthKey(today);
-  const monthlyRevenue=db.getAllSync<{amount:number;paid_at:string}>("SELECT amount,paid_at FROM payments").filter(p=>jalaliMonthKey(localISO(new Date(p.paid_at)))===monthKey).reduce((sum,p)=>sum+p.amount,0);
+  const monthlyRevenue=useMemo(()=>db.getAllSync<{amount:number;paid_at:string}>("SELECT amount,paid_at FROM payments").filter(p=>jalaliMonthKey(localISO(new Date(p.paid_at)))===monthKey).reduce((sum,p)=>sum+p.amount,0),[monthKey,appointments]);
   const monthlyExpenses=expenses.filter(e=>jalaliMonthKey(e.date)===monthKey).reduce((sum,e)=>sum+e.amount,0);
   const debtors = appointments.filter(a => a.status!=="لغو" && (a.price||0)>(a.paid_total||0));
 
