@@ -28,26 +28,34 @@ const toMinutes = (time: string) => { const [h,m]=time.split(":").map(Number); r
 const fromMinutes = (minutes: number) => String(Math.floor(minutes/60)).padStart(2,"0")+":"+String(minutes%60).padStart(2,"0");
 function buildDayTimeline(items: Appointment[], dayDate?: string, now: Date = new Date()): DaySegment[] {
   const opening=7*60, closing=24*60;
-  const booked=items.filter(a=>a.status!=="لغو").map(a=>({a,start:toMinutes(a.time),end:toMinutes(a.time)+Math.max(30,a.duration||60)})).filter(x=>x.end>opening&&x.start<closing).sort((a,b)=>a.start-b.start);
-  const result:DaySegment[]=[]; let cursor=opening;
-  const pushFree=(start:number,end:number)=>{
-    if(end<=start) return;
-    const current=now.getHours()*60+now.getMinutes();
-    if(dayDate===localISO(now)&&current>start){
-      const pastEnd=Math.min(end,current);
-      if(pastEnd>start) result.push({kind:"past",start:fromMinutes(start),end:fromMinutes(pastEnd)});
-      if(end>current) result.push({kind:"free",start:fromMinutes(Math.max(start,current)),end:fromMinutes(end)});
-    } else result.push({kind:"free",start:fromMinutes(start),end:fromMinutes(end)});
-  };
+  const isToday=dayDate===localISO(now);
+  const current=now.getHours()*60+now.getMinutes();
+  const booked=items
+    .filter(a=>a.status!=="لغو")
+    .map(a=>({a,start:toMinutes(a.time),end:Math.min(closing,toMinutes(a.time)+Math.max(30,Number(a.duration)||60))}))
+    .filter(x=>x.end>opening&&x.start<closing)
+    .sort((a,b)=>a.start-b.start);
+  const boundaries=new Set<number>([opening,closing]);
+  if(isToday&&current>opening&&current<closing) boundaries.add(current);
   for(const item of booked){
-    const end=Math.min(closing,item.end);
-    if(end<=cursor) continue;
-    const start=Math.max(opening,cursor,item.start);
-    if(start>cursor) pushFree(cursor,start);
-    result.push({kind:"busy",start:fromMinutes(start),end:fromMinutes(end),appointment:item.a});
-    cursor=end;
+    boundaries.add(Math.max(opening,item.start));
+    boundaries.add(Math.min(closing,item.end));
   }
-  if(cursor<closing) pushFree(cursor,closing);
+  const points=Array.from(boundaries).sort((a,b)=>a-b);
+  const result:DaySegment[]=[];
+  for(let i=0;i<points.length-1;i++){
+    const start=points[i], end=points[i+1];
+    if(end<=start) continue;
+    // A booked appointment always takes precedence over elapsed/free time.
+    const booking=booked.find(x=>x.start<end&&x.end>start);
+    const kind:DaySegment["kind"]=booking ? "busy" : (isToday&&end<=current ? "past" : "free");
+    const previous=result[result.length-1];
+    if(previous&&previous.kind===kind&&((kind!=="busy")||previous.appointment?.id===booking?.a.id)&&toMinutes(previous.end)===start){
+      previous.end=fromMinutes(end);
+    }else{
+      result.push({kind,start:fromMinutes(start),end:fromMinutes(end),...(booking?{appointment:booking.a}:{})});
+    }
+  }
   return result;
 }
 
