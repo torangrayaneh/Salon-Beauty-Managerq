@@ -56,7 +56,7 @@ jobs:
           path = Path("android/app/build.gradle")
           source = path.read_text()
           marker = "    buildTypes {"
-          signing_marker = "    signingConfigs {\\n"
+          signing_marker = "    signingConfigs {\n"
           release_signing = """        release {
               storeFile file("release-key.jks")
               storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
@@ -67,20 +67,20 @@ jobs:
           if signing_marker in source:
               source = source.replace(signing_marker, signing_marker + release_signing, 1)
           elif marker in source:
-              source = source.replace(marker, "    signingConfigs {\\n" + release_signing + "    }\\n\\n" + marker, 1)
+              source = source.replace(marker, "    signingConfigs {\n" + release_signing + "    }\n\n" + marker, 1)
           else:
               raise SystemExit("Could not locate Android signing/buildTypes blocks")
           build_types = source.find(marker)
           start = source.find("        release {", build_types)
           if start < 0:
               raise SystemExit("Could not locate release build type")
-          end = source.find("\\n        }", start)
+          end = source.find("\n        }", start)
           if end < 0:
               raise SystemExit("Could not locate end of release build type")
           release_block = source[start:end]
           release_block = release_block.replace("signingConfig signingConfigs.debug", "signingConfig signingConfigs.release")
           if "signingConfig signingConfigs.release" not in release_block:
-              release_block = release_block.replace("release {", "release {\\n            signingConfig signingConfigs.release", 1)
+              release_block = release_block.replace("release {", "release {\n            signingConfig signingConfigs.release", 1)
           source = source[:start] + release_block + source[end:]
           path.write_text(source)
           PY
