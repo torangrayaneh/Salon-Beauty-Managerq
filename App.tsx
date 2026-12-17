@@ -94,7 +94,7 @@ function verifySalonLicense(code: string, deviceId: string, phone: string) {
     const payload=JSON.parse(payloadText);
     const signatureWord=CryptoJS.enc.Base64.parse(parts[1].replace(/-/g,"+").replace(/_/g,"/"));
     const signatureHex=CryptoJS.enc.Hex.stringify(signatureWord);
-    const pem="-----BEGIN PUBLIC KEY-----\\n"+LICENSE_RSA_PUBLIC_KEY_B64.match(/.{1,64}/g)!.join("\\n")+"\\n-----END PUBLIC KEY-----";
+    const pem="-----BEGIN PUBLIC KEY-----\n"+LICENSE_RSA_PUBLIC_KEY_B64.match(/.{1,64}/g)!.join("\n")+"\n-----END PUBLIC KEY-----";
     const verifier=new KJUR.crypto.Signature({alg:"SHA256withRSA"});
     verifier.init(KEYUTIL.getKey(pem));
     verifier.updateString(payloadText);
@@ -176,7 +176,7 @@ const weekdayFa = (iso: string) => {
 };
 const weekFromSaturday = (base: Date, offset = 0) => {
   const start=new Date(base.getFullYear(),base.getMonth(),base.getDate());
-  start.setDate(start.getDate()+offset*7);
+  start.setDate(start.getDate()-((start.getDay()+1)%7)+offset*7);
   return Array.from({length:7},(_,i)=>{const d=new Date(start);d.setDate(start.getDate()+i);return localISO(d);});
 };
 
@@ -955,8 +955,8 @@ export default function App() {
               {buildDayTimeline(appointments.filter(a=>a.date===date),date,liveNow).map((seg,i)=><View key={"day-seg-"+i} style={s.daySegment}><View style={[s.daySegmentBadge,seg.kind==="busy"?s.scheduleBusy:seg.kind==="past"?s.schedulePast:s.scheduleFree]}><Text style={s.scheduleStatusText}>{seg.kind==="busy"?"اشغال":seg.kind==="past"?"گذشته":"آزاد"}</Text></View><View style={{flex:1,alignItems:"flex-end"}}><Text style={s.scheduleTime}>{seg.start} تا {seg.end}</Text><Text style={s.scheduleCustomer}>{seg.kind==="busy" ? (seg.appointment?.customer_name||"مشتری") : seg.kind==="past" ? "زمان سپری‌شده؛ امکان رزرو ندارد" : "بازه خالی برای رزرو"}</Text></View></View>)}
               <Text style={s.fieldLabel}>انتخاب ساعت شروع</Text>
               <View style={s.timeGrid}>{timeSlots.map(slot=>{
-                const slotStart=toMinutes(slot); const selectedDuration=Math.max(30,services.find(v=>String(v.id)===serviceId)?.duration||60); const occupied=appointments.some(a=>a.date===date&&a.status!=="لغو"&&slotStart<toMinutes(a.time)+Math.max(30,a.duration||60)&&slotStart+selectedDuration>toMinutes(a.time)); const now=new Date(); const today=localISO(now); const past=date<today||(date===today&&slotStart<=now.getHours()*60+now.getMinutes());
-                return <TouchableOpacity key={slot} disabled={occupied||past} style={[s.timeCell,time===slot&&s.timeCellOn,(occupied||past)&&s.timeCellBusy]} onPress={()=>setTime(slot)}>
+                const slotStart=toMinutes(slot); const selectedDuration=Math.max(30,services.find(v=>String(v.id)===serviceId)?.duration||60); const occupied=appointments.some(a=>a.date===date&&a.status!=="لغو"&&slotStart<toMinutes(a.time)+Math.max(30,a.duration||60)&&slotStart+selectedDuration>toMinutes(a.time)); const outsideHours=slotStart+selectedDuration>1440; const now=new Date(); const today=localISO(now); const past=date<today||(date===today&&slotStart<=now.getHours()*60+now.getMinutes());
+                return <TouchableOpacity key={slot} disabled={occupied||past||outsideHours} style={[s.timeCell,time===slot&&s.timeCellOn,(occupied||past||outsideHours)&&s.timeCellBusy]} onPress={()=>setTime(slot)}>
                   <Text style={[s.timeText,time===slot&&s.timeTextOn,(occupied||past)&&s.timeTextBusy]}>{slot}</Text>
                 </TouchableOpacity>;
               })}</View>
