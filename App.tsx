@@ -425,22 +425,24 @@ export default function App() {
     if (!customerId || !serviceId || !date.trim() || !time.trim()) return Alert.alert("اطلاعات ناقص", "مشتری، نوع خدمات، تاریخ و ساعت را انتخاب کنید.");
     const selectedAt=new Date(date.trim()+"T"+time.trim()+":00");
     if(!Number.isFinite(selectedAt.getTime()) || selectedAt.getTime()<=Date.now()) return Alert.alert("زمان گذشته", "ثبت یا ویرایش نوبت در زمان گذشته امکان‌پذیر نیست. لطفاً ساعت فعلی یا یک زمان آینده را انتخاب کنید.");
-    const selectedDuration=Math.max(30,services.find(v=>String(v.id)===serviceId)?.duration||60);
+    const selectedService=services.find(v=>String(v.id)===serviceId);
+    const selectedDuration=Math.max(30,Number(selectedService?.duration)||60);
     const start=toMinutes(time), end=start+selectedDuration;
+    if(start<420 || start>=1440 || end>1440) return Alert.alert("بازه نامعتبر","ساعت شروع باید بین ۰۷:۰۰ تا ۲۳:۳۰ باشد و مدت خدمت باید حداکثر تا ساعت ۲۴:۰۰ پایان یابد.");
     const conflict=appointments.some(a=>a.id!==editAppointmentId&&a.date===date&&a.status!=="لغو"&&start<toMinutes(a.time)+Math.max(30,a.duration||60)&&end>toMinutes(a.time));
     if(conflict) return Alert.alert("تداخل نوبت", "این بازه زمانی با نوبت دیگری تداخل دارد. لطفاً ساعت آزاد دیگری انتخاب کنید.");
     if(editAppointmentId!==null){
-      db.runSync("UPDATE appointments SET customer_id=?,service_id=?,date=?,time=? WHERE id=?",Number(customerId),Number(serviceId),date.trim(),time.trim(),editAppointmentId);
-      const savedAppointment=db.getFirstSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, s.title service_title FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id WHERE a.id=?`,editAppointmentId);
-      if(savedAppointment) await scheduleAppointmentReminders(savedAppointment);
+      db.runSync("UPDATE appointments SET customer_id=?,service_id=?,date=?,time=?,price=?,duration=?,service_title=? WHERE id=?",Number(customerId),Number(serviceId),date.trim(),time.trim(),Number(selectedService?.price)||0,selectedDuration,selectedService?.title||"",editAppointmentId);
+      const savedAppointment=db.getFirstSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, COALESCE(NULLIF(a.service_title,''),s.title) service_title, COALESCE(a.price,s.price) price, COALESCE(a.duration,s.duration) duration FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id WHERE a.id=?`,editAppointmentId);
+      if(savedAppointment) { try { await scheduleAppointmentReminders(savedAppointment); } catch(e) { Alert.alert("هشدار یادآور","نوبت ذخیره شد اما تنظیم اعلان انجام نشد: "+String(e)); } }
       clearForm(); setModal(null); refresh();
       Alert.alert("ویرایش انجام شد","اطلاعات نوبت با موفقیت به‌روزرسانی شد.");
       return;
     }
-    db.runSync("INSERT INTO appointments (customer_id,service_id,date,time) VALUES (?,?,?,?)", Number(customerId), Number(serviceId), date.trim(), time.trim());
+    db.runSync("INSERT INTO appointments (customer_id,service_id,date,time,price,duration,service_title) VALUES (?,?,?,?,?,?,?)", Number(customerId), Number(serviceId), date.trim(), time.trim(), Number(selectedService?.price)||0, selectedDuration, selectedService?.title||"");
     const inserted=db.getFirstSync<{id:number}>("SELECT last_insert_rowid() AS id");
-    const savedAppointment=inserted?.id ? db.getFirstSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, s.title service_title FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id WHERE a.id=?`,inserted.id) : null;
-    if(savedAppointment) await scheduleAppointmentReminders(savedAppointment);
+    const savedAppointment=inserted?.id ? db.getFirstSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, COALESCE(NULLIF(a.service_title,''),s.title) service_title, COALESCE(a.price,s.price) price, COALESCE(a.duration,s.duration) duration FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id WHERE a.id=?`,inserted.id) : null;
+    if(savedAppointment) { try { await scheduleAppointmentReminders(savedAppointment); } catch(e) { Alert.alert("هشدار یادآور","نوبت ثبت شد اما تنظیم اعلان انجام نشد: "+String(e)); } }
     clearForm(); setModal(null); refresh();
     if(savedAppointment?.phone) setSmsConfirmAppointment(savedAppointment);
     Alert.alert("نوبت ثبت شد", "نوبت با موفقیت ثبت شد.");
