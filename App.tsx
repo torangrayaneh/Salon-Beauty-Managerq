@@ -853,7 +853,7 @@ export default function App() {
           <Text style={s.cardTitle}>مشخصات سالن</Text>
           <Text style={s.hint}>این اطلاعات در صفحه اصلی و بخش معرفی سالن نمایش داده می‌شوند.</Text>
           {(!salonName.trim() || profileEditing) ? <>
-            <Field label="نام سالن" value={salonName} onChange={setSalonName} placeholder="نام سالن زیبایی"/>
+            <Field label="نام سالن" value={salonName} onChange={v=>{setSalonName(v);setProfileEditing(true);}} placeholder="نام سالن زیبایی"/>
             <Field label="نام مدیریت" value={managerName} onChange={setManagerName} placeholder="نام مدیر یا مدیریت"/>
             <Field label="شماره تلفن" value={salonPhone} onChange={setSalonPhone} placeholder="شماره تماس سالن" keyboard="phone-pad"/>
             <Field label="آدرس سالن" value={salonAddress} onChange={setSalonAddress} placeholder="نشانی کامل سالن"/>
