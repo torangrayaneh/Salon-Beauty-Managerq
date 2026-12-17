@@ -522,7 +522,7 @@ export default function App() {
 
   async function sendReminder(a: Appointment) {
     if (!a.phone) return;
-    const message = `مشتری گرامی ${a.customer_name}، نوبت شما در سالن در تاریخ ${a.date} ساعت ${a.time} برای خدمت ${a.service_title} ثبت شده است. منتظر دیدار شما هستیم.`;
+    const message = `مشتری گرامی ${a.customer_name}، نوبت شما در سالن ${salonName || "زیبایی"} در تاریخ ${jalaliDate(a.date)} (${weekdayFa(a.date)}) ساعت ${a.time} برای خدمت ${a.service_title} ثبت شده است. منتظر دیدار شما هستیم.`;
     const available = await SMS.isAvailableAsync();
     if (!available) return Alert.alert("پیامک در دسترس نیست", "امکان ارسال پیامک روی این دستگاه فراهم نیست.");
     const result = await SMS.sendSMSAsync([a.phone], message);
