@@ -746,7 +746,8 @@ export default function App() {
               db.runSync("DELETE FROM services");
               data.customers.forEach(c => db.runSync("INSERT INTO customers (id,name,phone,note) VALUES (?,?,?,?)", c.id,c.name,c.phone,c.note||""));
               data.services.forEach(v => db.runSync("INSERT INTO services (id,title,price,duration) VALUES (?,?,?,?)", v.id,v.title,v.price,v.duration));
-              data.appointments.forEach(a => db.runSync("INSERT INTO appointments (id,customer_id,service_id,date,time,status,completed_at) VALUES (?,?,?,?,?,?,?)", a.id,a.customer_id,a.service_id,a.date,a.time,a.status||"ثبت‌شده",a.completed_at||""));
+              data.appointments.forEach(a => db.runSync("INSERT INTO appointments (id,customer_id,service_id,date,time,status,completed_at,price,duration,service_title) VALUES (?,?,?,?,?,?,?,?,?,?)", a.id,a.customer_id,a.service_id,a.date,a.time,a.status||"ثبت‌شده",a.completed_at||"",a.price??null,a.duration??null,a.service_title??null));
+              db.runSync("UPDATE appointments SET price=(SELECT price FROM services WHERE services.id=appointments.service_id), duration=(SELECT duration FROM services WHERE services.id=appointments.service_id), service_title=(SELECT title FROM services WHERE services.id=appointments.service_id) WHERE price IS NULL OR duration IS NULL OR service_title IS NULL OR service_title=''");
               (data.payments||[]).forEach(p=>db.runSync("INSERT INTO payments (id,appointment_id,amount,method,paid_at) VALUES (?,?,?,?,?)",p.id,p.appointment_id,p.amount,p.method,p.paid_at));
               (data.expenseCategories||[]).forEach(c=>db.runSync("INSERT OR IGNORE INTO expense_categories (id,title) VALUES (?,?)",c.id,c.title));
               (data.expenses||[]).forEach(e=>db.runSync("INSERT INTO expenses (id,title,amount,date,note) VALUES (?,?,?,?,?)",e.id,e.title,e.amount,e.date,e.note||""));
