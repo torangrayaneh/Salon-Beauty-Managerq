@@ -100,6 +100,20 @@ const formatAmountInput = (value: string) => {
   return whole+(normalized.includes(".")?"."+parts.join("").slice(0,2):"");
 };
 const money = (n: number) => new Intl.NumberFormat("fa-IR",{maximumFractionDigits:2}).format(n) + " تومان";
+const iranianBankName = (card: string) => {
+  const digits=card.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/\D/g,"");
+  const bins: Record<string,string> = {
+    "603799":"بانک ملی ایران","589210":"بانک سپه","627648":"بانک توسعه صادرات","627961":"بانک صنعت و معدن",
+    "603770":"بانک کشاورزی","628023":"بانک مسکن","627760":"پست بانک ایران","502908":"بانک توسعه تعاون",
+    "627412":"بانک اقتصاد نوین","622106":"بانک پارسیان","502229":"بانک پاسارگاد","627488":"بانک کارآفرین",
+    "621986":"بانک سامان","639346":"بانک سینا","639607":"بانک سرمایه","636214":"بانک آینده",
+    "505416":"بانک گردشگری","505785":"بانک ایران‌زمین","504172":"بانک قرض‌الحسنه رسالت",
+    "606373":"بانک قرض‌الحسنه مهر ایران","610433":"بانک ملت","991975":"بانک ملت","589463":"بانک رفاه کارگران",
+    "627381":"بانک انصار","639599":"بانک قوامین","639370":"بانک مهر اقتصاد","628157":"مؤسسه اعتباری توسعه",
+    "585983":"بانک تجارت","627353":"بانک تجارت"
+  };
+  return digits.length>=6 ? (bins[digits.slice(0,6)]||"بانک شناسایی نشد") : "";
+};
 const localISO = (d: Date) => {
   const y=d.getFullYear(), m=String(d.getMonth()+1).padStart(2,"0"), day=String(d.getDate()).padStart(2,"0");
   return y+"-"+m+"-"+day;
@@ -161,6 +175,7 @@ export default function App() {
   const [salonPhone, setSalonPhone] = useState("");
   const [salonAddress, setSalonAddress] = useState("");
   const [salonCardNumber, setSalonCardNumber] = useState("");
+  const [salonAccountName, setSalonAccountName] = useState("");
   const [salonMapLink, setSalonMapLink] = useState("");
   const [salonInfoShareType, setSalonInfoShareType] = useState<"card"|"location"|null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
@@ -231,13 +246,14 @@ export default function App() {
       if (!serviceCount?.count) {
         DEFAULT_SERVICE_NAMES.forEach(title => db.runSync("INSERT INTO services (title,price,duration) VALUES (?,?,?)", title, 0, 60));
       }
-      const [saved, savedSalonName, savedManagerName, savedSalonPhone, savedSalonAddress, savedSalonCardNumber, savedSalonMapLink, savedTrialStart, savedDevice, savedLicense, savedLastSeen, savedReminders, savedReminderOffsets] = await Promise.all([
+      const [saved, savedSalonName, savedManagerName, savedSalonPhone, savedSalonAddress, savedSalonCardNumber, savedSalonAccountName, savedSalonMapLink, savedTrialStart, savedDevice, savedLicense, savedLastSeen, savedReminders, savedReminderOffsets] = await Promise.all([
         SecureStore.getItemAsync("salon_password_hash"),
         SecureStore.getItemAsync("salon_profile_name"),
         SecureStore.getItemAsync("salon_profile_manager"),
         SecureStore.getItemAsync("salon_profile_phone"),
         SecureStore.getItemAsync("salon_profile_address"),
         SecureStore.getItemAsync("salon_profile_card_number"),
+        SecureStore.getItemAsync("salon_profile_account_name"),
         SecureStore.getItemAsync("salon_profile_map_link"),
         SecureStore.getItemAsync("salon_trial_started_at"),
         SecureStore.getItemAsync("salon_device_id"),
@@ -252,6 +268,7 @@ export default function App() {
       setSalonPhone(savedSalonPhone || "");
       setSalonAddress(savedSalonAddress || "");
       setSalonCardNumber(savedSalonCardNumber || "");
+      setSalonAccountName(savedSalonAccountName || "");
       setSalonMapLink(savedSalonMapLink || "");
       setRemindersEnabled(savedReminders !== "false");
       try { const parsed=JSON.parse(savedReminderOffsets||"[1440,120,30]"); setReminderOffsets(Array.isArray(parsed)?parsed.filter((v:number)=>[1440,120,30].includes(v)):[1440,120,30]); } catch { setReminderOffsets([1440,120,30]); }
@@ -511,15 +528,19 @@ export default function App() {
     const result = await SMS.sendSMSAsync([a.phone], message);
     if (result.result === "sent") Alert.alert("پیامک", "پیامک ارسال شد.");
   }
-  async function sendSalonInfoToCustomer(customer: Customer) {
+  async function sendSalonInfoToCustomer(customer: Customer, requestedType?: "card"|"location") {
+    const shareType=requestedType || salonInfoShareType;
     const phoneNumber = customer.phone?.trim();
     if (!phoneNumber) return Alert.alert("شماره تماس موجود نیست", "برای این مشتری شماره تلفن ثبت نشده است.");
     let message = "";
-    if (salonInfoShareType === "card") {
+    if (shareType === "card") {
       const digits = salonCardNumber.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^0-9]/g, "");
       if (digits.length !== 16) return Alert.alert("شماره کارت نامعتبر", "شماره کارت سالن باید ۱۶ رقم باشد.");
-      message = "مشتری گرامی " + customer.name + "، جهت پرداخت هزینه خدمات سالن " + salonName + " می‌توانید مبلغ را به شماره کارت زیر واریز کنید:\n" + digits + "\nبه نام: " + (managerName || "مدیریت سالن");
-    } else if (salonInfoShareType === "location") {
+      const accountOwner=salonAccountName.trim() || managerName.trim();
+      if(!accountOwner) return Alert.alert("نام صاحب حساب ثبت نشده", "نام صاحب حساب را در اطلاعات سالن وارد کنید.");
+      const bank=iranianBankName(digits);
+      message = "مشتری گرامی " + customer.name + "، جهت پرداخت هزینه خدمات سالن " + salonName + " می‌توانید مبلغ را به حساب زیر واریز کنید:\nبانک: " + bank + "\nشماره کارت: " + digits + "\nبه نام: " + accountOwner;
+    } else if (shareType === "location") {
       if (!salonAddress.trim() || !/^https?:\/\//i.test(salonMapLink.trim())) return Alert.alert("اطلاعات ناقص", "آدرس کامل و لینک معتبر موقعیت مکانی سالن (با https://) را ابتدا در اطلاعات سالن ثبت کنید.");
       message = "مشتری گرامی " + customer.name + "، آدرس سالن " + salonName + ":\n" + salonAddress.trim() + "\nموقعیت مکانی روی نقشه:\n" + salonMapLink.trim();
     } else return;
@@ -539,6 +560,7 @@ export default function App() {
         SecureStore.setItemAsync("salon_profile_phone", salonPhone.trim()),
         SecureStore.setItemAsync("salon_profile_address", salonAddress.trim()),
         SecureStore.setItemAsync("salon_profile_card_number", salonCardNumber.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^0-9]/g, "")),
+        SecureStore.setItemAsync("salon_profile_account_name", salonAccountName.trim()),
         SecureStore.setItemAsync("salon_profile_map_link", salonMapLink.trim())
       ]);
       Alert.alert("ذخیره شد", "مشخصات سالن با موفقیت ذخیره شد.");
@@ -570,7 +592,7 @@ export default function App() {
     try {
       const payload = {
         format: "nobtik-backup", version: 3, createdAt: new Date().toISOString(),
-        salonProfile: { name: salonName, manager: managerName, phone: salonPhone, address: salonAddress, cardNumber: salonCardNumber, mapLink: salonMapLink },
+        salonProfile: { name: salonName, manager: managerName, phone: salonPhone, address: salonAddress, cardNumber: salonCardNumber, accountName: salonAccountName, mapLink: salonMapLink },
         customers: await db.getAllAsync("SELECT * FROM customers"),
         services: await db.getAllAsync("SELECT * FROM services"),
         appointments: await db.getAllAsync("SELECT * FROM appointments"),
@@ -651,7 +673,7 @@ export default function App() {
               const profile=data.salonProfile;
               setSalonName(profile.name||""); setManagerName(profile.manager||""); setSalonPhone(profile.phone||""); setSalonAddress(profile.address||""); setSalonCardNumber(profile.cardNumber||""); setSalonMapLink(profile.mapLink||"");
               Promise.all([
-                SecureStore.setItemAsync("salon_profile_name",profile.name||""), SecureStore.setItemAsync("salon_profile_manager",profile.manager||""), SecureStore.setItemAsync("salon_profile_phone",profile.phone||""), SecureStore.setItemAsync("salon_profile_address",profile.address||""), SecureStore.setItemAsync("salon_profile_card_number",profile.cardNumber||""), SecureStore.setItemAsync("salon_profile_map_link",profile.mapLink||"")
+                SecureStore.setItemAsync("salon_profile_name",profile.name||""), SecureStore.setItemAsync("salon_profile_manager",profile.manager||""), SecureStore.setItemAsync("salon_profile_phone",profile.phone||""), SecureStore.setItemAsync("salon_profile_address",profile.address||""), SecureStore.setItemAsync("salon_profile_card_number",profile.cardNumber||""), SecureStore.setItemAsync("salon_profile_account_name",profile.accountName||""), SecureStore.setItemAsync("salon_profile_map_link",profile.mapLink||"")
               ]).catch(e=>Alert.alert("هشدار", "اطلاعات سالن بازیابی شد اما ذخیره پروفایل کامل نشد: "+String(e)));
             }
             refresh();
@@ -776,7 +798,9 @@ export default function App() {
           <Field label="نام مدیریت" value={managerName} onChange={setManagerName} placeholder="نام مدیر یا مدیریت"/>
           <Field label="شماره تلفن" value={salonPhone} onChange={setSalonPhone} placeholder="شماره تماس سالن" keyboard="phone-pad"/>
           <Field label="آدرس سالن" value={salonAddress} onChange={setSalonAddress} placeholder="نشانی کامل سالن"/>
+          <Field label="نام صاحب حساب بانکی" value={salonAccountName} onChange={setSalonAccountName} placeholder="نام و نام خانوادگی صاحب حساب"/>
           <Field label="شماره کارت بانکی سالن (۱۶ رقم)" value={salonCardNumber} onChange={setSalonCardNumber} placeholder="شماره کارت جهت واریز هزینه خدمات" keyboard="numeric"/>
+          {!!iranianBankName(salonCardNumber) && <View style={{flexDirection:"row",alignItems:"center",alignSelf:"flex-end",gap:9,backgroundColor:"#F0EAF6",padding:10,borderRadius:12,marginTop:-5,marginBottom:10,borderWidth:1,borderColor:"#DCCCE9"}}><View style={{width:34,height:34,borderRadius:10,backgroundColor:PURPLE,alignItems:"center",justifyContent:"center"}}><Text style={{fontSize:18,color:"#FFF"}}>🏦</Text></View><Text style={{fontSize:12,fontWeight:"900",color:INK}}>{iranianBankName(salonCardNumber)}</Text></View>}
           <Field label="لینک موقعیت مکانی سالن (Google Maps)" value={salonMapLink} onChange={setSalonMapLink} placeholder="لینک اشتراک‌گذاری موقعیت در نقشه"/>
           <Text style={s.hint}>برای ثبت لوکیشن، در Google Maps محل سالن را انتخاب کنید، گزینه اشتراک‌گذاری را بزنید و لینک را اینجا وارد کنید.</Text>
           <TouchableOpacity style={s.saveProfileButton} onPress={saveSalonProfile}><Text style={s.primaryText}>ذخیره مشخصات سالن</Text></TouchableOpacity>
@@ -823,6 +847,7 @@ export default function App() {
               <TextInput style={s.input} value={appointmentCustomerQuery} onChangeText={v=>{setAppointmentCustomerQuery(v);setCustomerId("");}} placeholder="ابتدای نام مشتری را وارد کنید..." placeholderTextColor="#A79BAF" />
               {!!appointmentCustomerQuery.trim() && !customerId && <View style={s.dropdownList}>{customers.filter(c=>c.name.toLocaleLowerCase().startsWith(appointmentCustomerQuery.trim().toLocaleLowerCase())).slice(0,6).map(c=><TouchableOpacity key={c.id} style={s.dropdownOption} onPress={()=>{setCustomerId(String(c.id));setAppointmentCustomerQuery(c.name);}}><Text style={s.dropdownOptionText}>{c.name}{c.phone ? " • "+c.phone : ""}</Text></TouchableOpacity>)}{!customers.some(c=>c.name.toLocaleLowerCase().startsWith(appointmentCustomerQuery.trim().toLocaleLowerCase())) && <TouchableOpacity style={s.dropdownAdd} onPress={()=>{setName(appointmentCustomerQuery.trim());setPhone("");setNote("");setReturnToAppointment(true);setModal("customer");}}><Text style={s.dropdownAddText}>＋ ثبت «{appointmentCustomerQuery.trim()}» به‌عنوان مشتری جدید</Text></TouchableOpacity>}</View>}
               {!!customerId && <Text style={s.dateHint}>مشتری انتخاب‌شده: {appointmentCustomerQuery}</Text>}
+              {!!customerId && <View style={{flexDirection:"row",gap:9,marginTop:10,marginBottom:12}}><TouchableOpacity style={{flex:1,backgroundColor:"#27836B",padding:12,borderRadius:12,alignItems:"center"}} onPress={()=>{const selected=customers.find(c=>String(c.id)===customerId);if(selected)sendSalonInfoToCustomer(selected,"location");}}><Text style={{color:"#FFF",fontWeight:"900",fontSize:12}}>ارسال آدرس و لوکیشن</Text></TouchableOpacity><TouchableOpacity style={{flex:1,backgroundColor:"#315C91",padding:12,borderRadius:12,alignItems:"center"}} onPress={()=>{const selected=customers.find(c=>String(c.id)===customerId);if(selected)sendSalonInfoToCustomer(selected,"card");}}><Text style={{color:"#FFF",fontWeight:"900",fontSize:12}}>ارسال اطلاعات بانکی</Text></TouchableOpacity></View>}
               <Text style={s.fieldLabel}>نوع خدمات</Text>
               <TouchableOpacity style={s.dropdownButton} onPress={()=>setServiceDropdownOpen(v=>!v)}>
                 <Text style={s.dropdownValue}>{services.find(v=>String(v.id)===serviceId)?.title || "انتخاب نوع خدمات"}</Text>
