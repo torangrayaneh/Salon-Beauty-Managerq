@@ -860,6 +860,7 @@ export default function App() {
             {!!salonPhone && <Text style={s.profileLine}>تلفن: {salonPhone}</Text>}
             {!!salonAddress && <Text style={s.profileLine}>آدرس: {salonAddress}</Text>}
             {!!salonCardNumber && <Text style={s.profileLine}>شماره کارت: {salonCardNumber}</Text>}
+            {!!detectedBankInfo && <View style={{flexDirection:"row",alignItems:"center",alignSelf:"flex-end",gap:9,backgroundColor:"#F0EAF6",padding:9,borderRadius:12,marginTop:5,marginBottom:8}}><SvgXml xml={decodeURIComponent(detectedBankInfo.logo.split(",").slice(1).join(","))} width={30} height={30}/><Text style={{fontSize:12,fontWeight:"900",color:INK}}>{detectedBankInfo.name}</Text></View>}
             {!!salonAccountName && <Text style={s.profileLine}>صاحب حساب: {salonAccountName}</Text>}
             {!!salonMapLink && <Text style={s.profileLine}>لوکیشن: {salonMapLink}</Text>}
             <View style={s.cardActions}>
