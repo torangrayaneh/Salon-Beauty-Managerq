@@ -567,14 +567,16 @@ export default function App() {
   }
 
   async function sendReminder(a: Appointment) {
-    if (!a.phone) return;
-    const message = `مشتری گرامی ${a.customer_name}، نوبت شما در سالن ${salonName || "زیبایی"} در تاریخ ${jalaliDate(a.date,{day:"numeric",month:"long",year:"numeric"})} (${weekdayFa(a.date)}) ساعت ${a.time} برای خدمت ${a.service_title} ثبت شده است. منتظر دیدار شما هستیم.`;
-    const available = await SMS.isAvailableAsync();
-    if (!available) return Alert.alert("پیامک در دسترس نیست", "امکان ارسال پیامک روی این دستگاه فراهم نیست.");
-    const result = await SMS.sendSMSAsync([a.phone], message);
-    if (Platform.OS==="android") Alert.alert("پیامک آماده شد", "متن پیامک با تاریخ شمسی در برنامه پیامک باز شد. برای ارسال نهایی، دکمه ارسال را در همان برنامه بزنید.");
-    else if (result.result === "sent") Alert.alert("پیامک", "پیامک ارسال شد.");
-    else Alert.alert("پیامک", "ارسال پیامک لغو شد.");
+    if (!a.phone?.trim()) return Alert.alert("شماره تماس موجود نیست","برای این مشتری شماره موبایل ثبت نشده است.");
+    try {
+      const message = `مشتری گرامی ${a.customer_name}، نوبت شما در سالن ${salonName || "زیبایی"} در تاریخ ${jalaliDate(a.date,{day:"numeric",month:"long",year:"numeric"})} (${weekdayFa(a.date)}) ساعت ${a.time} برای خدمت ${a.service_title} ثبت شده است. منتظر دیدار شما هستیم.`;
+      const available = await SMS.isAvailableAsync();
+      if (!available) return Alert.alert("پیامک در دسترس نیست", "امکان ارسال پیامک روی این دستگاه فراهم نیست.");
+      const result = await SMS.sendSMSAsync([a.phone], message);
+      if (Platform.OS==="android") Alert.alert("پیامک آماده شد", "متن پیامک با تاریخ شمسی در برنامه پیامک باز شد. برای ارسال نهایی، دکمه ارسال را در همان برنامه بزنید.");
+      else if (result.result === "sent") Alert.alert("پیامک", "پیامک ارسال شد.");
+      else Alert.alert("پیامک", "ارسال پیامک لغو شد.");
+    } catch(e) { Alert.alert("خطا در آماده‌سازی پیامک",String(e)); }
   }
   async function sendSalonInfoToCustomer(customer: Customer, requestedType?: "card"|"location") {
     const shareType=requestedType || salonInfoShareType;
