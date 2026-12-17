@@ -516,11 +516,11 @@ export default function App() {
     if (!phoneNumber) return Alert.alert("شماره تماس موجود نیست", "برای این مشتری شماره تلفن ثبت نشده است.");
     let message = "";
     if (salonInfoShareType === "card") {
-      const digits = salonCardNumber.replace(/[^0-9]/g, "");
+      const digits = salonCardNumber.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^0-9]/g, "");
       if (digits.length !== 16) return Alert.alert("شماره کارت نامعتبر", "شماره کارت سالن باید ۱۶ رقم باشد.");
       message = "مشتری گرامی " + customer.name + "، جهت پرداخت هزینه خدمات سالن " + salonName + " می‌توانید مبلغ را به شماره کارت زیر واریز کنید:\n" + digits + "\nبه نام: " + (managerName || "مدیریت سالن");
     } else if (salonInfoShareType === "location") {
-      if (!salonAddress.trim() || !salonMapLink.trim()) return Alert.alert("اطلاعات ناقص", "آدرس کامل و لینک موقعیت مکانی سالن را ابتدا در اطلاعات سالن ثبت کنید.");
+      if (!salonAddress.trim() || !/^https?:\/\//i.test(salonMapLink.trim())) return Alert.alert("اطلاعات ناقص", "آدرس کامل و لینک معتبر موقعیت مکانی سالن (با https://) را ابتدا در اطلاعات سالن ثبت کنید.");
       message = "مشتری گرامی " + customer.name + "، آدرس سالن " + salonName + ":\n" + salonAddress.trim() + "\nموقعیت مکانی روی نقشه:\n" + salonMapLink.trim();
     } else return;
     try {
@@ -538,7 +538,7 @@ export default function App() {
         SecureStore.setItemAsync("salon_profile_manager", managerName.trim()),
         SecureStore.setItemAsync("salon_profile_phone", salonPhone.trim()),
         SecureStore.setItemAsync("salon_profile_address", salonAddress.trim()),
-        SecureStore.setItemAsync("salon_profile_card_number", salonCardNumber.replace(/[^0-9]/g, "")),
+        SecureStore.setItemAsync("salon_profile_card_number", salonCardNumber.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^0-9]/g, "")),
         SecureStore.setItemAsync("salon_profile_map_link", salonMapLink.trim())
       ]);
       Alert.alert("ذخیره شد", "مشخصات سالن با موفقیت ذخیره شد.");
@@ -861,6 +861,22 @@ export default function App() {
         <Text style={{fontSize:20,fontWeight:"900",color:INK,textAlign:"right",marginBottom:8}}>ارسال پیام تأیید نوبت؟</Text><Text style={{fontSize:13,color:MUTED,textAlign:"right",lineHeight:24}}>نوبت {smsConfirmAppointment?.customer_name||"مشتری"} در تاریخ {smsConfirmAppointment?jalaliDate(smsConfirmAppointment.date):""} ساعت {smsConfirmAppointment?.time||""} ثبت شد. مایلید پیامک تأیید برای مشتری ارسال شود؟</Text>
         <View style={{flexDirection:"row",gap:10,marginTop:20}}><TouchableOpacity style={{flex:1,padding:14,borderRadius:16,backgroundColor:"rgba(107,63,160,0.12)",alignItems:"center"}} onPress={()=>setSmsConfirmAppointment(null)}><Text style={{color:PURPLE,fontWeight:"900"}}>بعداً</Text></TouchableOpacity><TouchableOpacity style={{flex:1,padding:14,borderRadius:16,backgroundColor:PURPLE,alignItems:"center"}} onPress={()=>{const a=smsConfirmAppointment;setSmsConfirmAppointment(null);if(a)sendReminder(a);}}><Text style={{color:"#FFF",fontWeight:"900"}}>بله، ارسال پیامک</Text></TouchableOpacity></View>
       </View></View>
+    </Modal>
+    <Modal visible={salonInfoShareType!==null} transparent animationType="fade" onRequestClose={()=>setSalonInfoShareType(null)}>
+      <View style={{flex:1,backgroundColor:"rgba(25,15,35,0.58)",justifyContent:"center",padding:22}}>
+        <View style={{backgroundColor:"rgba(255,255,255,0.97)",borderRadius:26,padding:20,borderWidth:1,borderColor:"#FFFFFF",maxHeight:"78%"}}>
+          <Text style={{fontSize:19,fontWeight:"900",color:INK,textAlign:"right",marginBottom:7}}>{salonInfoShareType==="card"?"ارسال شماره کارت برای مشتری":"ارسال آدرس و لوکیشن سالن"}</Text>
+          <Text style={{fontSize:12,color:MUTED,textAlign:"right",lineHeight:22,marginBottom:12}}>مشتری موردنظر را انتخاب کنید. متن در برنامه پیامک باز می‌شود و ارسال نهایی با تأیید شما انجام خواهد شد.</Text>
+          <ScrollView style={{maxHeight:360}} keyboardShouldPersistTaps="handled">
+            {customers.filter(c=>!!c.phone?.trim()).map(customer=><TouchableOpacity key={customer.id} onPress={()=>sendSalonInfoToCustomer(customer)} style={{padding:14,borderRadius:14,backgroundColor:"#F4EFF8",marginBottom:8,borderWidth:1,borderColor:"#E6DCEC"}}>
+              <Text style={{fontSize:14,fontWeight:"800",color:INK,textAlign:"right"}}>{customer.name}</Text>
+              <Text style={{fontSize:12,color:MUTED,textAlign:"right",marginTop:3}}>{customer.phone}</Text>
+            </TouchableOpacity>)}
+            {!customers.some(c=>!!c.phone?.trim())&&<Text style={{fontSize:13,color:MUTED,textAlign:"center",padding:18}}>هنوز مشتری دارای شماره تماس ثبت نشده است.</Text>}
+          </ScrollView>
+          <TouchableOpacity onPress={()=>setSalonInfoShareType(null)} style={{marginTop:10,padding:14,borderRadius:14,backgroundColor:"rgba(107,63,160,0.12)",alignItems:"center"}}><Text style={{color:PURPLE,fontWeight:"900"}}>انصراف</Text></TouchableOpacity>
+        </View>
+      </View>
     </Modal>
     <Modal visible={reminderSettingsOpen} transparent animationType="fade" onRequestClose={()=>setReminderSettingsOpen(false)}>
       <View style={{flex:1,backgroundColor:"rgba(25,15,35,0.58)",justifyContent:"center",padding:22}}><View style={{backgroundColor:"rgba(255,255,255,0.95)",borderRadius:28,padding:22,borderWidth:1,borderColor:"rgba(255,255,255,0.95)",shadowColor:"#281637",shadowOpacity:0.22,shadowRadius:24,elevation:16}}>
