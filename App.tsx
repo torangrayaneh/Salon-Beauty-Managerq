@@ -120,7 +120,8 @@ const localISO = (d: Date) => {
 };
 const jalaliDate = (iso: string, options: Intl.DateTimeFormatOptions = {day:"numeric",month:"long",year:"numeric"}) => {
   const [y,m,d]=iso.split("-").map(Number);
-  return new Date(y,m-1,d).toLocaleDateString("fa-IR-u-ca-persian",options);
+  if(!y||!m||!d) return "";
+  return new Intl.DateTimeFormat("fa-IR",{...options,calendar:"persian",numberingSystem:"arab"}).format(new Date(y,m-1,d,12,0,0));
 };
 const jalaliMonthKey = (iso: string) => {
   const parts=new Intl.DateTimeFormat("en-US-u-ca-persian-nu-latn",{year:"numeric",month:"2-digit",timeZone:"UTC"}).formatToParts(new Date(iso+"T00:00:00Z"));
@@ -203,7 +204,7 @@ export default function App() {
   const [editServiceId, setEditServiceId] = useState<number|null>(null);
   const [editAppointmentId, setEditAppointmentId] = useState<number|null>(null);
   const [paymentAppointment, setPaymentAppointment] = useState<Appointment|null>(null);
-  useEffect(()=>{if(modal==="appointment" && editAppointmentId===null){setDate(localISO(new Date()));setWeekOffset(0);}},[modal,editAppointmentId]);
+  useEffect(()=>{if(modal==="appointment" && editAppointmentId===null){setDate(localISO(new Date()));setTime("");setWeekOffset(0);}},[modal,editAppointmentId]);
   const [completedHour, setCompletedHour] = useState("10");
   const [completedMinute, setCompletedMinute] = useState("00");
   const [paymentAmount, setPaymentAmount] = useState("0");
@@ -220,7 +221,7 @@ export default function App() {
   const [serviceId, setServiceId] = useState("");
   const [serviceDropdownOpen, setServiceDropdownOpen] = useState(false);
   const [date, setDate] = useState(localISO(new Date()));
-  const [time, setTime] = useState("10:00");
+  const [time, setTime] = useState("");
   const [liveNow, setLiveNow] = useState(new Date());
   useEffect(()=>{const timer=setInterval(()=>setLiveNow(new Date()),1000);return ()=>clearInterval(timer);},[]);
   const [weekOffset, setWeekOffset] = useState(0);
@@ -390,6 +391,8 @@ export default function App() {
   }
   async function saveAppointment() {
     if (!customerId || !serviceId || !date.trim() || !time.trim()) return Alert.alert("اطلاعات ناقص", "مشتری، نوع خدمات، تاریخ و ساعت را انتخاب کنید.");
+    const selectedAt=new Date(date.trim()+"T"+time.trim()+":00");
+    if(!Number.isFinite(selectedAt.getTime()) || selectedAt.getTime()<=Date.now()) return Alert.alert("زمان گذشته", "ثبت یا ویرایش نوبت در زمان گذشته امکان‌پذیر نیست. لطفاً ساعت فعلی یا یک زمان آینده را انتخاب کنید.");
     const selectedDuration=Math.max(30,services.find(v=>String(v.id)===serviceId)?.duration||60);
     const start=toMinutes(time), end=start+selectedDuration;
     const conflict=appointments.some(a=>a.id!==editAppointmentId&&a.date===date&&a.status!=="لغو"&&start<toMinutes(a.time)+Math.max(30,a.duration||60)&&end>toMinutes(a.time));
@@ -522,32 +525,46 @@ export default function App() {
 
   async function sendReminder(a: Appointment) {
     if (!a.phone) return;
-    const message = `مشتری گرامی ${a.customer_name}، نوبت شما در سالن ${salonName || "زیبایی"} در تاریخ ${jalaliDate(a.date)} (${weekdayFa(a.date)}) ساعت ${a.time} برای خدمت ${a.service_title} ثبت شده است. منتظر دیدار شما هستیم.`;
+    const message = `مشتری گرامی ${a.customer_name}، نوبت شما در سالن ${salonName || "زیبایی"} در تاریخ ${jalaliDate(a.date,{day:"numeric",month:"long",year:"numeric"})} (${weekdayFa(a.date)}) ساعت ${a.time} برای خدمت ${a.service_title} ثبت شده است. منتظر دیدار شما هستیم.`;
     const available = await SMS.isAvailableAsync();
     if (!available) return Alert.alert("پیامک در دسترس نیست", "امکان ارسال پیامک روی این دستگاه فراهم نیست.");
     const result = await SMS.sendSMSAsync([a.phone], message);
-    if (result.result === "sent") Alert.alert("پیامک", "پیامک ارسال شد.");
+    if (Platform.OS==="android") Alert.alert("پیامک آماده شد", "متن پیامک با تاریخ شمسی در برنامه پیامک باز شد. برای ارسال نهایی، دکمه ارسال را در همان برنامه بزنید.");
+    else if (result.result === "sent") Alert.alert("پیامک", "پیامک ارسال شد.");
+    else Alert.alert("پیامک", "ارسال پیامک لغو شد.");
   }
   async function sendSalonInfoToCustomer(customer: Customer, requestedType?: "card"|"location") {
     const shareType=requestedType || salonInfoShareType;
     const phoneNumber = customer.phone?.trim();
     if (!phoneNumber) return Alert.alert("شماره تماس موجود نیست", "برای این مشتری شماره تلفن ثبت نشده است.");
     let message = "";
+    const [savedAddress,savedCard,savedOwner,savedMapLink]=await Promise.all([
+      SecureStore.getItemAsync("salon_profile_address"),
+      SecureStore.getItemAsync("salon_profile_card_number"),
+      SecureStore.getItemAsync("salon_profile_account_name"),
+      SecureStore.getItemAsync("salon_profile_map_link")
+    ]);
+    const address=(salonAddress.trim()||savedAddress||"").trim();
+    const cardValue=(salonCardNumber.trim()||savedCard||"").trim();
+    const ownerValue=(salonAccountName.trim()||savedOwner||managerName||"").trim();
+    const mapLink=(salonMapLink.trim()||savedMapLink||"").trim();
     if (shareType === "card") {
-      const digits = salonCardNumber.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^0-9]/g, "");
-      if (digits.length !== 16) return Alert.alert("شماره کارت نامعتبر", "شماره کارت سالن باید ۱۶ رقم باشد.");
-      const accountOwner=salonAccountName.trim() || managerName.trim();
+      const digits = cardValue.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^0-9]/g, "");
+      if (digits.length !== 16) return Alert.alert("شماره کارت ثبت نشده", "شماره کارت ۱۶ رقمی را در تنظیمات ← مشخصات سالن وارد و ذخیره کنید.");
+      const accountOwner=ownerValue;
       if(!accountOwner) return Alert.alert("نام صاحب حساب ثبت نشده", "نام صاحب حساب را در اطلاعات سالن وارد کنید.");
       const bank=iranianBankName(digits);
       message = "مشتری گرامی " + customer.name + "، جهت پرداخت هزینه خدمات سالن " + salonName + " می‌توانید مبلغ را به حساب زیر واریز کنید:\nبانک: " + bank + "\nشماره کارت: " + digits + "\nبه نام: " + accountOwner;
     } else if (shareType === "location") {
-      if (!salonAddress.trim() || !/^https?:\/\//i.test(salonMapLink.trim())) return Alert.alert("اطلاعات ناقص", "آدرس کامل و لینک معتبر موقعیت مکانی سالن (با https://) را ابتدا در اطلاعات سالن ثبت کنید.");
-      message = "مشتری گرامی " + customer.name + "، آدرس سالن " + salonName + ":\n" + salonAddress.trim() + "\nموقعیت مکانی روی نقشه:\n" + salonMapLink.trim();
+      if (!address || !/^https?:\/\//i.test(mapLink)) return Alert.alert("آدرس یا لوکیشن ثبت نشده", "آدرس کامل و لینک اشتراک‌گذاری نقشه را در تنظیمات ← مشخصات سالن وارد و ذخیره کنید.");
+      message = "مشتری گرامی " + customer.name + "، آدرس سالن " + salonName + ":\n" + address + "\nموقعیت مکانی روی نقشه:\n" + mapLink;
     } else return;
     try {
       if (!(await SMS.isAvailableAsync())) return Alert.alert("پیامک در دسترس نیست", "امکان باز کردن برنامه پیامک روی این دستگاه فراهم نیست.");
       const result = await SMS.sendSMSAsync([phoneNumber], message);
-      if (result.result === "sent") Alert.alert("پیامک", "پیام برای مشتری ارسال شد.");
+      if (Platform.OS==="android") Alert.alert("پیامک آماده شد", "متن اطلاعات سالن در برنامه پیامک باز شد. برای ارسال نهایی، دکمه ارسال را در همان برنامه بزنید.");
+      else if (result.result === "sent") Alert.alert("پیامک", "پیام برای مشتری ارسال شد.");
+      else Alert.alert("پیامک", "ارسال پیامک لغو شد.");
     } catch (e) { Alert.alert("خطا در ارسال", String(e)); }
     finally { setSalonInfoShareType(null); }
   }
@@ -808,7 +825,7 @@ export default function App() {
         </View>
         <View style={s.listCard}><Text style={s.cardTitle}>ذخیره‌سازی آفلاین</Text><Text style={s.muted}>اطلاعات مشتریان، خدمات و نوبت‌ها روی همین گوشی نگهداری می‌شود.</Text></View><TouchableOpacity style={s.listCard} onPress={()=>setTab("about")}><Text style={s.cardTitle}>درباره ما</Text><Text style={s.muted}>معرفی برنامه، شرکت سازنده و اطلاعات نسخه</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={backup} disabled={backupBusy}><Text style={s.cardTitle}>{backupBusy?"در حال تهیه پشتیبان...":"پشتیبان‌گیری ساده"}</Text><Text style={s.muted}>{backupBusy?"لطفاً تا پایان ذخیره فایل برنامه را نبندید.":"ذخیره مستقیم فایل پشتیبان در حافظه داخلی گوشی؛ بدون ارسال و بدون رمزنگاری"}</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={restoreBackup}><Text style={s.cardTitle}>بازیابی پشتیبان</Text><Text style={s.muted}>انتخاب فایل پشتیبان؛ اطلاعات فعلی پس از تأیید جایگزین می‌شود</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={() => { setLocked(true); setTab("home"); }}><Text style={s.cardTitle}>قفل کردن برنامه</Text><Text style={s.muted}>برای خروج امن از محیط مدیریت</Text></TouchableOpacity><Text style={s.hint}>برای امنیت بیشتر، در شروع برنامه احراز هویت اثر انگشت فعال می‌شود و رمز اصلی نیز به‌عنوان راه جایگزین در دسترس است.</Text></Section>}
     </ScrollView>
-    <View style={s.navOuter}><View style={s.navFloating}><TouchableOpacity style={s.navItem} onPress={()=>setTab("home")}><Text style={[s.navIcon,tab==="home"&&s.navActive]}>⌂</Text><Text style={[s.navLabel,tab==="home"&&s.navActive]}>خانه</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("appointments")}><Text style={[s.navIcon,tab==="appointments"&&s.navActive]}>◷</Text><Text style={[s.navLabel,tab==="appointments"&&s.navActive]}>نوبت‌ها</Text></TouchableOpacity><TouchableOpacity style={s.navAdd} onPress={()=>{setEditAppointmentId(null);setCustomerId("");setServiceId("");setDate(localISO(new Date()));setTime("10:00");setModal("appointment");}}><Text style={s.navAddIcon}>＋</Text><Text style={s.navAddLabel}>ثبت نوبت</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("customers")}><Text style={[s.navIcon,tab==="customers"&&s.navActive]}>♙</Text><Text style={[s.navLabel,tab==="customers"&&s.navActive]}>مشتریان</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("settings")}><Text style={[s.navIcon,tab==="settings"&&s.navActive]}>⚙</Text><Text style={[s.navLabel,tab==="settings"&&s.navActive]}>پروفایل</Text></TouchableOpacity></View></View>
+    <View style={s.navOuter}><View style={s.navFloating}><TouchableOpacity style={s.navItem} onPress={()=>setTab("home")}><Text style={[s.navIcon,tab==="home"&&s.navActive]}>⌂</Text><Text style={[s.navLabel,tab==="home"&&s.navActive]}>خانه</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("appointments")}><Text style={[s.navIcon,tab==="appointments"&&s.navActive]}>◷</Text><Text style={[s.navLabel,tab==="appointments"&&s.navActive]}>نوبت‌ها</Text></TouchableOpacity><TouchableOpacity style={s.navAdd} onPress={()=>{setEditAppointmentId(null);setCustomerId("");setServiceId("");setDate(localISO(new Date()));setTime("");setModal("appointment");}}><Text style={s.navAddIcon}>＋</Text><Text style={s.navAddLabel}>ثبت نوبت</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("customers")}><Text style={[s.navIcon,tab==="customers"&&s.navActive]}>♙</Text><Text style={[s.navLabel,tab==="customers"&&s.navActive]}>مشتریان</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("settings")}><Text style={[s.navIcon,tab==="settings"&&s.navActive]}>⚙</Text><Text style={[s.navLabel,tab==="settings"&&s.navActive]}>پروفایل</Text></TouchableOpacity></View></View>
 
     {drawerOpen && <View style={s.drawerLayer}><TouchableOpacity style={s.drawerScrim} activeOpacity={1} onPress={()=>setDrawerOpen(false)}/><View style={s.drawerPanel}><View style={s.drawerBrand}><Image source={require("./assets/salon-icon.png")} style={s.drawerLogo} resizeMode="contain"/><Text style={s.drawerTitle}>نوبتیک</Text><Text style={s.drawerCaption}>مدیریت حرفه‌ای سالن زیبایی</Text></View>{([{key:"services",icon:"✧",label:"خدمات سالن"},{key:"finance",icon:"﷼",label:"امور مالی"},{key:"reports",icon:"▤",label:"گزارش‌ها"},{key:"about",icon:"ⓘ",label:"درباره نوبتیک"},{key:"settings",icon:"⚙",label:"تنظیمات و امنیت"}] as const).map(item=><TouchableOpacity key={item.key} style={s.drawerItem} onPress={()=>{setTab(item.key);setDrawerOpen(false);}}><Text style={s.drawerItemIcon}>{item.icon}</Text><Text style={s.drawerItemText}>{item.label}</Text></TouchableOpacity>)}<TouchableOpacity style={s.drawerItem} onPress={()=>{setEditExpenseId(null);setExpenseTitle("");setExpenseAmount("");setExpenseDate(jalaliToday());setExpenseNote("");setExpenseDropdownOpen(false);setModal("expense");setDrawerOpen(false);}}><Text style={s.drawerItemIcon}>＋</Text><Text style={s.drawerItemText}>ثبت هزینه جدید</Text></TouchableOpacity><View style={s.drawerFoot}><Text style={s.drawerFootText}>اطلاعات شما به‌صورت آفلاین روی دستگاه نگهداری می‌شود.</Text></View></View></View>}
     <Modal visible={!!modal} transparent animationType="slide" onRequestClose={() => setModal(null)}>
@@ -869,9 +886,9 @@ export default function App() {
               {buildDayTimeline(appointments.filter(a=>a.date===date)).map((seg,i)=><View key={"day-seg-"+i} style={s.daySegment}><View style={[s.daySegmentBadge,seg.kind==="busy"?s.scheduleBusy:s.scheduleFree]}><Text style={s.scheduleStatusText}>{seg.kind==="busy"?"اشغال":"آزاد"}</Text></View><View style={{flex:1,alignItems:"flex-end"}}><Text style={s.scheduleTime}>{seg.start} تا {seg.end}</Text><Text style={s.scheduleCustomer}>{seg.kind==="busy" ? (seg.appointment?.customer_name||"مشتری") : "بازه خالی برای رزرو"}</Text></View></View>)}
               <Text style={s.fieldLabel}>انتخاب ساعت شروع</Text>
               <View style={s.timeGrid}>{timeSlots.map(slot=>{
-                const slotStart=toMinutes(slot); const selectedDuration=Math.max(30,services.find(v=>String(v.id)===serviceId)?.duration||60); const occupied=appointments.some(a=>a.date===date&&a.status!=="لغو"&&slotStart<toMinutes(a.time)+Math.max(30,a.duration||60)&&slotStart+selectedDuration>toMinutes(a.time));
-                return <TouchableOpacity key={slot} disabled={occupied} style={[s.timeCell,time===slot&&s.timeCellOn,occupied&&s.timeCellBusy]} onPress={()=>setTime(slot)}>
-                  <Text style={[s.timeText,time===slot&&s.timeTextOn,occupied&&s.timeTextBusy]}>{slot}</Text>
+                const slotStart=toMinutes(slot); const selectedDuration=Math.max(30,services.find(v=>String(v.id)===serviceId)?.duration||60); const occupied=appointments.some(a=>a.date===date&&a.status!=="لغو"&&slotStart<toMinutes(a.time)+Math.max(30,a.duration||60)&&slotStart+selectedDuration>toMinutes(a.time)); const now=new Date(); const today=localISO(now); const past=date<today||(date===today&&slotStart<=now.getHours()*60+now.getMinutes());
+                return <TouchableOpacity key={slot} disabled={occupied||past} style={[s.timeCell,time===slot&&s.timeCellOn,(occupied||past)&&s.timeCellBusy]} onPress={()=>setTime(slot)}>
+                  <Text style={[s.timeText,time===slot&&s.timeTextOn,(occupied||past)&&s.timeTextBusy]}>{slot}</Text>
                 </TouchableOpacity>;
               })}</View>
               <Text style={s.dateHint}>تاریخ انتخاب‌شده: {jalaliDate(date)} • {time?"ساعت "+time:"هنوز ساعتی انتخاب نشده"}</Text>
