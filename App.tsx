@@ -16,27 +16,38 @@ import * as Sharing from "expo-sharing";
 import * as DocumentPicker from "expo-document-picker";
 import CryptoJS from "crypto-js";
 import * as Notifications from "expo-notifications";
+import { SvgXml } from "react-native-svg";
+import { getBankInfoWithCardNumber } from "ir-banks-info";
 
 type Customer = { id: number; name: string; phone: string; note: string };
 type Service = { id: number; title: string; price: number; duration: number };
 type Appointment = { id: number; customer_id: number; service_id: number; date: string; time: string; status: string; customer_name?: string; phone?: string; service_title?: string; price?: number; paid_total?: number; completed_at?: string; duration?: number };
 type Expense = { id: number; title: string; amount: number; date: string; note: string };
-type DaySegment = { kind: "free" | "busy"; start: string; end: string; appointment?: Appointment };
+type DaySegment = { kind: "free" | "busy" | "past"; start: string; end: string; appointment?: Appointment };
 const toMinutes = (time: string) => { const [h,m]=time.split(":").map(Number); return (h||0)*60+(m||0); };
 const fromMinutes = (minutes: number) => String(Math.floor(minutes/60)).padStart(2,"0")+":"+String(minutes%60).padStart(2,"0");
-function buildDayTimeline(items: Appointment[]): DaySegment[] {
+function buildDayTimeline(items: Appointment[], dayDate?: string, now: Date = new Date()): DaySegment[] {
   const opening=7*60, closing=24*60;
   const booked=items.filter(a=>a.status!=="لغو").map(a=>({a,start:toMinutes(a.time),end:toMinutes(a.time)+Math.max(30,a.duration||60)})).filter(x=>x.end>opening&&x.start<closing).sort((a,b)=>a.start-b.start);
   const result:DaySegment[]=[]; let cursor=opening;
+  const pushFree=(start:number,end:number)=>{
+    if(end<=start) return;
+    const current=now.getHours()*60+now.getMinutes();
+    if(dayDate===localISO(now)&&current>start){
+      const pastEnd=Math.min(end,current);
+      if(pastEnd>start) result.push({kind:"past",start:fromMinutes(start),end:fromMinutes(pastEnd)});
+      if(end>current) result.push({kind:"free",start:fromMinutes(Math.max(start,current)),end:fromMinutes(end)});
+    } else result.push({kind:"free",start:fromMinutes(start),end:fromMinutes(end)});
+  };
   for(const item of booked){
     const end=Math.min(closing,item.end);
     if(end<=cursor) continue;
     const start=Math.max(opening,cursor,item.start);
-    if(start>cursor) result.push({kind:"free",start:fromMinutes(cursor),end:fromMinutes(start)});
+    if(start>cursor) pushFree(cursor,start);
     result.push({kind:"busy",start:fromMinutes(start),end:fromMinutes(end),appointment:item.a});
     cursor=end;
   }
-  if(cursor<closing) result.push({kind:"free",start:fromMinutes(cursor),end:fromMinutes(closing)});
+  if(cursor<closing) pushFree(cursor,closing);
   return result;
 }
 
@@ -178,6 +189,7 @@ export default function App() {
   const [salonCardNumber, setSalonCardNumber] = useState("");
   const [salonAccountName, setSalonAccountName] = useState("");
   const [salonMapLink, setSalonMapLink] = useState("");
+  const [profileEditing, setProfileEditing] = useState(false);
   const [salonInfoShareType, setSalonInfoShareType] = useState<"card"|"location"|null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   const [remindersEnabled, setRemindersEnabled] = useState(true);
@@ -223,6 +235,10 @@ export default function App() {
   const [date, setDate] = useState(localISO(new Date()));
   const [time, setTime] = useState("");
   const [liveNow, setLiveNow] = useState(new Date());
+  const detectedBankInfo = useMemo(() => {
+    const digits=salonCardNumber.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/\\D/g,"");
+    return digits.length>=6 ? getBankInfoWithCardNumber(digits) : null;
+  },[salonCardNumber]);
   useEffect(()=>{const timer=setInterval(()=>setLiveNow(new Date()),1000);return ()=>clearInterval(timer);},[]);
   const [weekOffset, setWeekOffset] = useState(0);
   const weekDates = useMemo(() => weekFromSaturday(new Date(),weekOffset), [weekOffset]);
@@ -570,6 +586,7 @@ export default function App() {
   }
 
   async function saveSalonProfile() {
+    if (!salonName.trim()) return Alert.alert("نام سالن الزامی است", "لطفاً نام سالن را وارد کنید.");
     try {
       await Promise.all([
         SecureStore.setItemAsync("salon_profile_name", salonName.trim()),
@@ -580,10 +597,24 @@ export default function App() {
         SecureStore.setItemAsync("salon_profile_account_name", salonAccountName.trim()),
         SecureStore.setItemAsync("salon_profile_map_link", salonMapLink.trim())
       ]);
+      setProfileEditing(false);
       Alert.alert("ذخیره شد", "مشخصات سالن با موفقیت ذخیره شد.");
     } catch (e) {
       Alert.alert("خطا", "ذخیره مشخصات سالن انجام نشد: " + String(e));
     }
+  }
+
+  async function deleteSalonProfile() {
+    Alert.alert("حذف مشخصات سالن", "اطلاعات ثبت‌شده سالن از این گوشی حذف شود؟ سوابق مشتریان و نوبت‌ها حذف نمی‌شوند.", [
+      {text:"انصراف",style:"cancel"},
+      {text:"حذف مشخصات",style:"destructive",onPress:async()=>{
+        const keys=["salon_profile_name","salon_profile_manager","salon_profile_phone","salon_profile_address","salon_profile_card_number","salon_profile_account_name","salon_profile_map_link"];
+        await Promise.all(keys.map(key=>SecureStore.deleteItemAsync(key)));
+        setSalonName("");setManagerName("");setSalonPhone("");setSalonAddress("");setSalonCardNumber("");setSalonAccountName("");setSalonMapLink("");
+        setProfileEditing(false);
+        Alert.alert("حذف شد","مشخصات سالن حذف شد؛ برای ثبت اطلاعات جدید دوباره وارد همین بخش شوید.");
+      }}
+    ]);
   }
 
   async function exportReports(format: "html"|"excel") {
@@ -704,7 +735,7 @@ export default function App() {
   const today = localISO(new Date());
   const trialExpired = trialClockInvalid || (trialStartedAt>0 && Date.now()-trialStartedAt>=TRIAL_LENGTH_MS);
   const todayAppointments = appointments.filter(a => a.date === today && a.status !== "لغو").sort((a,b)=>a.time.localeCompare(b.time));
-  const todayTimeline = buildDayTimeline(todayAppointments);
+  const todayTimeline = buildDayTimeline(todayAppointments,today,liveNow);
   const revenue = appointments.reduce((sum,a) => sum + (a.paid_total||0), 0);
   const expenseTotal=expenses.reduce((sum,e)=>sum+e.amount,0);
   const netBalance=revenue-expenseTotal;
@@ -779,7 +810,7 @@ export default function App() {
           {!managerName && !salonPhone && !salonAddress && <Text style={s.profileHint}>برای نمایش اطلاعات سالن، مشخصات را در بخش تنظیمات تکمیل کنید.</Text>}
         </View>
         <View style={s.stats}><Stat label="مشتریان" value={customers.length}/><Stat label="نوبت امروز" value={todayAppointments.length}/><Stat label="خدمات" value={services.length}/></View>
-        <Section title="برنامه امروز سالن"><View style={s.scheduleCard}><View style={s.scheduleHeader}><Text style={s.scheduleCount}>{todayAppointments.length.toLocaleString("fa-IR")} مشتری نوبت‌دار</Text><Text style={s.scheduleCaption}>زمان‌بندی از ۰۷:۰۰ تا ۲۴:۰۰</Text></View>{todayTimeline.map((segment,index)=>segment.kind==="busy"&&segment.appointment?<TouchableOpacity key={"busy-"+segment.appointment.id+"-"+index} style={s.scheduleRow} onPress={()=>setTab("appointments")}><View style={[s.scheduleStatus,s.scheduleBusy]}><Text style={s.scheduleStatusText}>اشغال</Text></View><View style={s.scheduleTimes}><Text style={s.scheduleTime}>{segment.start} تا {segment.end}</Text><Text style={s.scheduleCustomer}>{segment.appointment.customer_name} • {segment.appointment.service_title}</Text></View></TouchableOpacity>:<TouchableOpacity key={"free-"+index} style={s.scheduleRow} onPress={()=>{setDate(today);setTime(segment.start);setModal("appointment");}}><View style={[s.scheduleStatus,s.scheduleFree]}><Text style={s.scheduleStatusText}>آزاد</Text></View><View style={s.scheduleTimes}><Text style={s.scheduleTime}>{segment.start} تا {segment.end}</Text><Text style={s.scheduleCustomer}>برای ثبت نوبت لمس کنید</Text></View></TouchableOpacity>)}<View style={s.scheduleLegend}><Text style={s.legendBusy}>● اشغال‌شده</Text><Text style={s.legendFree}>● زمان آزاد</Text></View></View></Section>
+        <Section title="برنامه امروز سالن"><View style={s.scheduleCard}><View style={s.scheduleHeader}><Text style={s.scheduleCount}>{todayAppointments.length.toLocaleString("fa-IR")} مشتری نوبت‌دار</Text><Text style={s.scheduleCaption}>زمان‌بندی از ۰۷:۰۰ تا ۲۴:۰۰</Text></View>{todayTimeline.map((segment,index)=>segment.kind==="busy"&&segment.appointment?<TouchableOpacity key={"busy-"+segment.appointment.id+"-"+index} style={s.scheduleRow} onPress={()=>setTab("appointments")}><View style={[s.scheduleStatus,s.scheduleBusy]}><Text style={s.scheduleStatusText}>اشغال</Text></View><View style={s.scheduleTimes}><Text style={s.scheduleTime}>{segment.start} تا {segment.end}</Text><Text style={s.scheduleCustomer}>{segment.appointment.customer_name} • {segment.appointment.service_title}</Text></View></TouchableOpacity>:<TouchableOpacity key={"free-"+index} disabled={segment.kind==="past"} style={s.scheduleRow} onPress={()=>{setDate(today);setTime(segment.start);setModal("appointment");}}><View style={[s.scheduleStatus,segment.kind==="past"?s.schedulePast:s.scheduleFree]}><Text style={s.scheduleStatusText}>{segment.kind==="past"?"گذشته":"آزاد"}</Text></View><View style={s.scheduleTimes}><Text style={s.scheduleTime}>{segment.start} تا {segment.end}</Text><Text style={s.scheduleCustomer}>{segment.kind==="past"?"زمان سپری‌شده؛ امکان رزرو ندارد":"برای ثبت نوبت لمس کنید"}</Text></View></TouchableOpacity>)}<View style={s.scheduleLegend}><Text style={s.legendBusy}>● اشغال‌شده</Text><Text style={s.legendFree}>● زمان آزاد</Text></View></View></Section>
         <Section title="دسترسی سریع"><View style={s.quickGrid}><Quick title="ثبت مشتری" icon="＋" onPress={() => setModal("customer")}/><Quick title="ثبت نوبت" icon="◷" onPress={() => setModal("appointment")}/><Quick title="ثبت هزینه" icon="﷼" onPress={() => {setEditExpenseId(null);setExpenseTitle("");setExpenseAmount("");setExpenseDate(jalaliToday());setExpenseNote("");setExpenseDropdownOpen(false);setModal("expense");}}/><Quick title="تعریف خدمت" icon="✧" onPress={() => setModal("service")}/><Quick title="گزارش‌ها" icon="▤" onPress={() => setTab("reports")}/></View></Section>
         <Section title="فهرست نوبت‌های امروز"><Text style={s.muted}>{todayAppointments.length ? "فهرست نوبت‌های امروز" : "هنوز نوبتی برای امروز ثبت نشده است."}</Text>{todayAppointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)} onPayment={()=>openPayment(a)} onEdit={()=>editAppointment(a)} onDelete={()=>deleteAppointment(a)}/>)}</Section>
       </>}
@@ -811,17 +842,31 @@ export default function App() {
         <View style={s.listCard}>
           <Text style={s.cardTitle}>مشخصات سالن</Text>
           <Text style={s.hint}>این اطلاعات در صفحه اصلی و بخش معرفی سالن نمایش داده می‌شوند.</Text>
-          <Field label="نام سالن" value={salonName} onChange={setSalonName} placeholder="نام سالن زیبایی"/>
-          <Field label="نام مدیریت" value={managerName} onChange={setManagerName} placeholder="نام مدیر یا مدیریت"/>
-          <Field label="شماره تلفن" value={salonPhone} onChange={setSalonPhone} placeholder="شماره تماس سالن" keyboard="phone-pad"/>
-          <Field label="آدرس سالن" value={salonAddress} onChange={setSalonAddress} placeholder="نشانی کامل سالن"/>
-          <Field label="نام صاحب حساب بانکی" value={salonAccountName} onChange={setSalonAccountName} placeholder="نام و نام خانوادگی صاحب حساب"/>
-          <Field label="شماره کارت بانکی سالن (۱۶ رقم)" value={salonCardNumber} onChange={setSalonCardNumber} placeholder="شماره کارت جهت واریز هزینه خدمات" keyboard="numeric"/>
-          {!!iranianBankName(salonCardNumber) && <View style={{flexDirection:"row",alignItems:"center",alignSelf:"flex-end",gap:9,backgroundColor:"#F0EAF6",padding:10,borderRadius:12,marginTop:-5,marginBottom:10,borderWidth:1,borderColor:"#DCCCE9"}}><View style={{width:34,height:34,borderRadius:10,backgroundColor:PURPLE,alignItems:"center",justifyContent:"center"}}><Text style={{fontSize:18,color:"#FFF"}}>🏦</Text></View><Text style={{fontSize:12,fontWeight:"900",color:INK}}>{iranianBankName(salonCardNumber)}</Text></View>}
-          <Field label="لینک موقعیت مکانی سالن (Google Maps)" value={salonMapLink} onChange={setSalonMapLink} placeholder="لینک اشتراک‌گذاری موقعیت در نقشه"/>
-          <Text style={s.hint}>برای ثبت لوکیشن، در Google Maps محل سالن را انتخاب کنید، گزینه اشتراک‌گذاری را بزنید و لینک را اینجا وارد کنید.</Text>
-          <TouchableOpacity style={s.saveProfileButton} onPress={saveSalonProfile}><Text style={s.primaryText}>ذخیره مشخصات سالن</Text></TouchableOpacity>
-          <View style={{flexDirection:"row",gap:10,marginTop:12}}><TouchableOpacity style={[s.saveProfileButton,{flex:1,marginTop:0,backgroundColor:"#315C91"}]} onPress={()=>setSalonInfoShareType("card")}><Text style={s.primaryText}>ارسال شماره کارت</Text></TouchableOpacity><TouchableOpacity style={[s.saveProfileButton,{flex:1,marginTop:0,backgroundColor:"#27836B"}]} onPress={()=>setSalonInfoShareType("location")}><Text style={s.primaryText}>ارسال آدرس و لوکیشن</Text></TouchableOpacity></View>
+          {(!salonName.trim() || profileEditing) ? <>
+            <Field label="نام سالن" value={salonName} onChange={setSalonName} placeholder="نام سالن زیبایی"/>
+            <Field label="نام مدیریت" value={managerName} onChange={setManagerName} placeholder="نام مدیر یا مدیریت"/>
+            <Field label="شماره تلفن" value={salonPhone} onChange={setSalonPhone} placeholder="شماره تماس سالن" keyboard="phone-pad"/>
+            <Field label="آدرس سالن" value={salonAddress} onChange={setSalonAddress} placeholder="نشانی کامل سالن"/>
+            <Field label="نام صاحب حساب بانکی" value={salonAccountName} onChange={setSalonAccountName} placeholder="نام و نام خانوادگی صاحب حساب"/>
+            <Field label="شماره کارت بانکی سالن (۱۶ رقم)" value={salonCardNumber} onChange={setSalonCardNumber} placeholder="شماره کارت جهت واریز هزینه خدمات" keyboard="numeric"/>
+            {!!detectedBankInfo && <View style={{flexDirection:"row",alignItems:"center",alignSelf:"flex-end",gap:9,backgroundColor:"#F0EAF6",padding:10,borderRadius:12,marginTop:-5,marginBottom:10,borderWidth:1,borderColor:"#DCCCE9"}}><View style={{width:38,height:38,borderRadius:10,backgroundColor:"#FFF",alignItems:"center",justifyContent:"center",overflow:"hidden"}}><SvgXml xml={decodeURIComponent(detectedBankInfo.logo.split(",").slice(1).join(","))} width={32} height={32}/></View><Text style={{fontSize:12,fontWeight:"900",color:INK}}>{detectedBankInfo.name}</Text></View>}
+            <Field label="لینک موقعیت مکانی سالن (Google Maps)" value={salonMapLink} onChange={setSalonMapLink} placeholder="لینک اشتراک‌گذاری موقعیت در نقشه"/>
+            <Text style={s.hint}>برای ثبت لوکیشن، در Google Maps محل سالن را انتخاب کنید، گزینه اشتراک‌گذاری را بزنید و لینک را اینجا وارد کنید.</Text>
+            <TouchableOpacity style={s.saveProfileButton} onPress={saveSalonProfile}><Text style={s.primaryText}>ثبت مشخصات سالن</Text></TouchableOpacity>
+          </> : <>
+            <Text style={s.profileTitle}>{salonName}</Text>
+            {!!managerName && <Text style={s.profileLine}>مدیریت: {managerName}</Text>}
+            {!!salonPhone && <Text style={s.profileLine}>تلفن: {salonPhone}</Text>}
+            {!!salonAddress && <Text style={s.profileLine}>آدرس: {salonAddress}</Text>}
+            {!!salonCardNumber && <Text style={s.profileLine}>شماره کارت: {salonCardNumber}</Text>}
+            {!!salonAccountName && <Text style={s.profileLine}>صاحب حساب: {salonAccountName}</Text>}
+            {!!salonMapLink && <Text style={s.profileLine}>لوکیشن: {salonMapLink}</Text>}
+            <View style={s.cardActions}>
+              <TouchableOpacity style={s.editButton} onPress={()=>setProfileEditing(true)}><Text style={s.paymentText}>ویرایش مشخصات</Text></TouchableOpacity>
+              <TouchableOpacity style={s.deleteButton} onPress={deleteSalonProfile}><Text style={s.deleteText}>حذف مشخصات سالن</Text></TouchableOpacity>
+            </View>
+          </>}
+          {!!salonName.trim() && <View style={{flexDirection:"row",gap:10,marginTop:12}}><TouchableOpacity style={[s.saveProfileButton,{flex:1,marginTop:0,backgroundColor:"#315C91"}]} onPress={()=>setSalonInfoShareType("card")}><Text style={s.primaryText}>ارسال شماره کارت</Text></TouchableOpacity><TouchableOpacity style={[s.saveProfileButton,{flex:1,marginTop:0,backgroundColor:"#27836B"}]} onPress={()=>setSalonInfoShareType("location")}><Text style={s.primaryText}>ارسال آدرس و لوکیشن</Text></TouchableOpacity></View>
         </View>
         <View style={s.listCard}><Text style={s.cardTitle}>ذخیره‌سازی آفلاین</Text><Text style={s.muted}>اطلاعات مشتریان، خدمات و نوبت‌ها روی همین گوشی نگهداری می‌شود.</Text></View><TouchableOpacity style={s.listCard} onPress={()=>setTab("about")}><Text style={s.cardTitle}>درباره ما</Text><Text style={s.muted}>معرفی برنامه، شرکت سازنده و اطلاعات نسخه</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={backup} disabled={backupBusy}><Text style={s.cardTitle}>{backupBusy?"در حال تهیه پشتیبان...":"پشتیبان‌گیری ساده"}</Text><Text style={s.muted}>{backupBusy?"لطفاً تا پایان ذخیره فایل برنامه را نبندید.":"ذخیره مستقیم فایل پشتیبان در حافظه داخلی گوشی؛ بدون ارسال و بدون رمزنگاری"}</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={restoreBackup}><Text style={s.cardTitle}>بازیابی پشتیبان</Text><Text style={s.muted}>انتخاب فایل پشتیبان؛ اطلاعات فعلی پس از تأیید جایگزین می‌شود</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={() => { setLocked(true); setTab("home"); }}><Text style={s.cardTitle}>قفل کردن برنامه</Text><Text style={s.muted}>برای خروج امن از محیط مدیریت</Text></TouchableOpacity><Text style={s.hint}>برای امنیت بیشتر، در شروع برنامه احراز هویت اثر انگشت فعال می‌شود و رمز اصلی نیز به‌عنوان راه جایگزین در دسترس است.</Text></Section>}
     </ScrollView>
@@ -883,7 +928,7 @@ export default function App() {
                 </TouchableOpacity>)}
               </ScrollView>
               <View style={s.daySummary}><Text style={s.daySummaryTitle}>وضعیت نوبت‌های این روز</Text><Text style={s.daySummaryCount}>{appointments.filter(a=>a.date===date&&a.status!=="لغو").length.toLocaleString("fa-IR")} نوبت ثبت‌شده</Text></View>
-              {buildDayTimeline(appointments.filter(a=>a.date===date)).map((seg,i)=><View key={"day-seg-"+i} style={s.daySegment}><View style={[s.daySegmentBadge,seg.kind==="busy"?s.scheduleBusy:s.scheduleFree]}><Text style={s.scheduleStatusText}>{seg.kind==="busy"?"اشغال":"آزاد"}</Text></View><View style={{flex:1,alignItems:"flex-end"}}><Text style={s.scheduleTime}>{seg.start} تا {seg.end}</Text><Text style={s.scheduleCustomer}>{seg.kind==="busy" ? (seg.appointment?.customer_name||"مشتری") : "بازه خالی برای رزرو"}</Text></View></View>)}
+              {buildDayTimeline(appointments.filter(a=>a.date===date),date,liveNow).map((seg,i)=><View key={"day-seg-"+i} style={s.daySegment}><View style={[s.daySegmentBadge,seg.kind==="busy"?s.scheduleBusy:seg.kind==="past"?s.schedulePast:s.scheduleFree]}><Text style={s.scheduleStatusText}>{seg.kind==="busy"?"اشغال":seg.kind==="past"?"گذشته":"آزاد"}</Text></View><View style={{flex:1,alignItems:"flex-end"}}><Text style={s.scheduleTime}>{seg.start} تا {seg.end}</Text><Text style={s.scheduleCustomer}>{seg.kind==="busy" ? (seg.appointment?.customer_name||"مشتری") : seg.kind==="past" ? "زمان سپری‌شده؛ امکان رزرو ندارد" : "بازه خالی برای رزرو"}</Text></View></View>)}
               <Text style={s.fieldLabel}>انتخاب ساعت شروع</Text>
               <View style={s.timeGrid}>{timeSlots.map(slot=>{
                 const slotStart=toMinutes(slot); const selectedDuration=Math.max(30,services.find(v=>String(v.id)===serviceId)?.duration||60); const occupied=appointments.some(a=>a.date===date&&a.status!=="لغو"&&slotStart<toMinutes(a.time)+Math.max(30,a.duration||60)&&slotStart+selectedDuration>toMinutes(a.time)); const now=new Date(); const today=localISO(now); const past=date<today||(date===today&&slotStart<=now.getHours()*60+now.getMinutes());
@@ -945,7 +990,7 @@ const s = StyleSheet.create({
   section:{marginBottom:22},sectionTitle:{fontSize:17,fontWeight:"900",color:INK,marginBottom:12,textAlign:"right"},quickGrid:{flexDirection:"row",flexWrap:"wrap",gap:10},quick:{width:"48%",backgroundColor:"#FCFAFF",borderRadius:17,padding:16,borderWidth:1,borderColor:"#E5DCEC"},quickIcon:{fontSize:23,color:PURPLE},quickTitle:{fontSize:13,fontWeight:"800",color:INK,marginTop:8},
   muted:{fontSize:12,color:MUTED,lineHeight:21,textAlign:"right"},listCard:{backgroundColor:"#FCFAFF",padding:15,borderRadius:16,marginTop:10,borderWidth:1,borderColor:"#E5DCEC"},cardTitle:{fontSize:15,fontWeight:"800",color:INK,textAlign:"right"},cardRow:{flexDirection:"row",justifyContent:"space-between",alignItems:"center"},timeTag:{backgroundColor:"#F0E7F7",color:PURPLE,paddingHorizontal:10,paddingVertical:5,borderRadius:9,fontWeight:"800"},addButton:{backgroundColor:"#EDE2F5",padding:13,borderRadius:13,alignItems:"center"},addText:{color:PURPLE,fontWeight:"900"},smsButton:{alignSelf:"flex-start",backgroundColor:"#F0E7F7",paddingHorizontal:13,paddingVertical:8,borderRadius:10,marginTop:10},smsText:{color:PURPLE,fontSize:12,fontWeight:"800"},empty:{padding:25,alignItems:"center",backgroundColor:"#FCFAFF",borderRadius:15,marginTop:10},
   navOuter:{position:"absolute",left:12,right:12,bottom:10},navFloating:{flexDirection:"row",alignItems:"center",justifyContent:"space-around",backgroundColor:"rgba(255,255,255,0.96)",borderRadius:24,paddingHorizontal:5,paddingTop:9,paddingBottom:8,borderWidth:1,borderColor:"#E6DCEC",shadowColor:"#332344",shadowOpacity:0.16,shadowRadius:18,shadowOffset:{width:0,height:7},elevation:12},navItem:{flex:1,alignItems:"center"},navIcon:{fontSize:19,color:"#A89CB2"},navLabel:{fontSize:9,color:"#A89CB2",marginTop:3},navActive:{color:PURPLE,fontWeight:"900"},navAdd:{minWidth:66,alignItems:"center",justifyContent:"center",backgroundColor:PURPLE,borderRadius:17,paddingHorizontal:9,paddingVertical:5,marginTop:-18,shadowColor:PURPLE,shadowOpacity:0.25,shadowRadius:8,elevation:6},navAddIcon:{fontSize:24,lineHeight:27,color:"#FFFFFF",fontWeight:"900"},navAddLabel:{fontSize:9,color:"#FFFFFF",fontWeight:"900",marginTop:1},drawerLayer:{position:"absolute",top:0,left:0,right:0,bottom:0,zIndex:30,flexDirection:"row"},drawerScrim:{position:"absolute",top:0,left:0,right:0,bottom:0,backgroundColor:"rgba(24,15,34,0.48)"},drawerPanel:{width:"82%",maxWidth:340,height:"100%",backgroundColor:"#F8F3FC",paddingTop:26,paddingHorizontal:18,borderTopRightRadius:26,borderBottomRightRadius:26,borderWidth:1,borderColor:"#FFFFFF"},drawerBrand:{backgroundColor:"#332344",borderRadius:22,padding:20,alignItems:"center",marginBottom:20,borderWidth:1,borderColor:"#C8A66A"},drawerLogo:{width:70,height:70,borderRadius:18,marginBottom:8},drawerTitle:{fontSize:22,fontWeight:"900",color:"#F4D58D"},drawerCaption:{fontSize:11,color:"#E6DCEC",marginTop:5},drawerItem:{flexDirection:"row",alignItems:"center",gap:14,backgroundColor:"rgba(255,255,255,0.82)",paddingVertical:15,paddingHorizontal:16,borderRadius:15,marginBottom:9,borderWidth:1,borderColor:"#E8DFF0"},drawerItemIcon:{fontSize:20,color:PURPLE,width:25,textAlign:"center"},drawerItemText:{fontSize:14,color:INK,fontWeight:"800",flex:1,textAlign:"right"},drawerFoot:{marginTop:"auto",padding:14,backgroundColor:"#EEE6F4",borderRadius:14,marginBottom:22},drawerFootText:{fontSize:10,color:MUTED,textAlign:"center",lineHeight:19},
-  scheduleCard:{backgroundColor:"#FCFAFF",borderRadius:18,padding:13,borderWidth:1,borderColor:"#E9DDF1"},scheduleHeader:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingBottom:10,marginBottom:5,borderBottomWidth:1,borderBottomColor:"#F0EAF4"},scheduleCount:{fontSize:13,fontWeight:"900",color:PURPLE},scheduleCaption:{fontSize:10,color:MUTED},scheduleRow:{flexDirection:"row",alignItems:"center",gap:10,paddingVertical:9,borderBottomWidth:1,borderBottomColor:"#F4F0F6"},scheduleStatus:{minWidth:62,paddingVertical:7,borderRadius:9,alignItems:"center"},scheduleBusy:{backgroundColor:"#FCE8E8"},scheduleFree:{backgroundColor:"#E5F4EA"},scheduleStatusText:{fontSize:11,fontWeight:"900",color:INK},scheduleTimes:{flex:1,alignItems:"flex-end"},scheduleTime:{fontSize:13,fontWeight:"900",color:INK},scheduleCustomer:{fontSize:11,color:MUTED,marginTop:3},scheduleLegend:{flexDirection:"row",justifyContent:"center",gap:20,paddingTop:10},legendBusy:{fontSize:11,color:"#B94B4B",fontWeight:"800"},legendFree:{fontSize:11,color:"#39845D",fontWeight:"800"},
+  scheduleCard:{backgroundColor:"#FCFAFF",borderRadius:18,padding:13,borderWidth:1,borderColor:"#E9DDF1"},scheduleHeader:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingBottom:10,marginBottom:5,borderBottomWidth:1,borderBottomColor:"#F0EAF4"},scheduleCount:{fontSize:13,fontWeight:"900",color:PURPLE},scheduleCaption:{fontSize:10,color:MUTED},scheduleRow:{flexDirection:"row",alignItems:"center",gap:10,paddingVertical:9,borderBottomWidth:1,borderBottomColor:"#F4F0F6"},scheduleStatus:{minWidth:62,paddingVertical:7,borderRadius:9,alignItems:"center"},scheduleBusy:{backgroundColor:"#FCE8E8"},scheduleFree:{backgroundColor:"#E5F4EA"},schedulePast:{backgroundColor:"#EAE6ED"},scheduleStatusText:{fontSize:11,fontWeight:"900",color:INK},scheduleTimes:{flex:1,alignItems:"flex-end"},scheduleTime:{fontSize:13,fontWeight:"900",color:INK},scheduleCustomer:{fontSize:11,color:MUTED,marginTop:3},scheduleLegend:{flexDirection:"row",justifyContent:"center",gap:20,paddingTop:10},legendBusy:{fontSize:11,color:"#B94B4B",fontWeight:"800"},legendFree:{fontSize:11,color:"#39845D",fontWeight:"800"},
   aboutHero:{backgroundColor:"#281637",borderRadius:24,padding:24,alignItems:"center",marginBottom:14,borderWidth:1,borderColor:"#C8A66A"},aboutLogo:{width:132,height:132,borderRadius:28,marginBottom:12},aboutTitle:{fontSize:22,fontWeight:"900",color:"#F4D58D",textAlign:"center"},aboutSubtitle:{fontSize:12,color:"#E8DDF0",marginTop:8},aboutVersion:{fontSize:11,color:"#D8B875",marginTop:10},aboutCard:{backgroundColor:"#FCFAFF",borderRadius:18,padding:17,marginBottom:12,borderWidth:1,borderColor:"#E9DDF1"},aboutSectionTitle:{fontSize:16,fontWeight:"900",color:PURPLE,textAlign:"right",marginBottom:10},aboutBody:{fontSize:13,color:INK,lineHeight:25,textAlign:"right"},aboutRow:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingVertical:10,borderBottomWidth:1,borderBottomColor:"#F1ECF4"},aboutLabel:{fontSize:12,color:MUTED},aboutValue:{fontSize:13,color:INK,fontWeight:"800",textAlign:"right",flexShrink:1},aboutFooter:{fontSize:13,color:PURPLE,fontWeight:"900",textAlign:"center",marginVertical:18},
   financeHero:{backgroundColor:"#332344",borderRadius:20,padding:20,alignItems:"center",marginBottom:12},financeCaption:{fontSize:12,color:"#E5D9EE",textAlign:"center"},financeBalance:{fontSize:25,fontWeight:"900",marginVertical:8},financeStats:{flexDirection:"row",gap:10,marginBottom:12},financeStat:{flex:1,backgroundColor:"#FCFAFF",borderRadius:15,padding:14,borderWidth:1,borderColor:"#E5DCEC"},financeStatLabel:{fontSize:11,color:MUTED,textAlign:"right"},financeIncome:{fontSize:15,fontWeight:"900",color:"#39845D",textAlign:"right",marginTop:8},financeExpense:{fontSize:15,fontWeight:"900",color:"#B45353",textAlign:"right",marginTop:8},
   reportCard:{backgroundColor:"#FCFAFF",borderRadius:16,padding:17,marginBottom:10},exportButton:{flex:1,backgroundColor:"#EDE2F5",padding:13,borderRadius:12,alignItems:"center",marginBottom:14},exportText:{color:PURPLE,fontWeight:"900",fontSize:13},editButton:{backgroundColor:"#E7F3EC",paddingHorizontal:14,paddingVertical:8,borderRadius:10,marginTop:10},deleteButton:{backgroundColor:"#FCE8E8",paddingHorizontal:14,paddingVertical:8,borderRadius:10,marginTop:10},deleteText:{color:"#B45353",fontSize:12,fontWeight:"800"},debtText:{fontSize:12,color:"#B45353",fontWeight:"900",textAlign:"right",marginTop:7},paidText:{fontSize:12,color:"#39845D",fontWeight:"900",textAlign:"right",marginTop:7},cardActions:{flexDirection:"row",alignItems:"center",gap:8,flexWrap:"wrap"},paymentButton:{backgroundColor:"#E7F3EC",paddingHorizontal:13,paddingVertical:8,borderRadius:10,marginTop:10},paymentText:{color:"#34734F",fontSize:12,fontWeight:"800"},reportValue:{fontSize:22,color:PURPLE,fontWeight:"900",textAlign:"right",marginTop:5},hint:{fontSize:11,color:MUTED,lineHeight:19,textAlign:"right",marginTop:8},
