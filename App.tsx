@@ -550,18 +550,20 @@ export default function App() {
       };
       await new Promise(resolve => setTimeout(resolve, 50));
       const json = JSON.stringify(payload);
-      const directory = FileSystem.documentDirectory || FileSystem.cacheDirectory;
-      if (!directory) throw new Error("مسیر ذخیره‌سازی در گوشی در دسترس نیست.");
+      const baseDirectory = FileSystem.documentDirectory;
+      if (!baseDirectory) throw new Error("حافظه داخلی برنامه در دسترس نیست.");
+      const backupDirectory = baseDirectory + "Nobtik/Backups/";
+      const directoryInfo = await FileSystem.getInfoAsync(backupDirectory);
+      if (!directoryInfo.exists) {
+        await FileSystem.makeDirectoryAsync(backupDirectory, { intermediates: true });
+      }
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-      const uri = directory + "Nobtik-Backup-" + stamp + ".json";
+      const fileName = "Nobtik-Backup-" + stamp + ".json";
+      const uri = backupDirectory + fileName;
       await FileSystem.writeAsStringAsync(uri, json, { encoding: FileSystem.EncodingType.UTF8 });
       const info = await FileSystem.getInfoAsync(uri);
       if (!info.exists || !info.size) throw new Error("فایل پشتیبان ساخته نشد؛ فضای ذخیره‌سازی گوشی را بررسی کنید.");
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, { mimeType: "application/json", dialogTitle: "ذخیره یا ارسال فایل پشتیبان نوبتیک" });
-      } else {
-        Alert.alert("پشتیبان آماده شد", "فایل JSON در حافظه برنامه ذخیره شد.");
-      }
+      Alert.alert("پشتیبان‌گیری موفق", "نسخه پشتیبان در حافظه داخلی نوبتیک ذخیره شد.\n" + fileName);
     } catch (e) {
       Alert.alert("خطا در پشتیبان‌گیری", e instanceof Error ? e.message : String(e));
     } finally {
@@ -739,7 +741,7 @@ export default function App() {
           <Field label="آدرس سالن" value={salonAddress} onChange={setSalonAddress} placeholder="نشانی کامل سالن"/>
           <TouchableOpacity style={s.saveProfileButton} onPress={saveSalonProfile}><Text style={s.primaryText}>ذخیره مشخصات سالن</Text></TouchableOpacity>
         </View>
-        <View style={s.listCard}><Text style={s.cardTitle}>ذخیره‌سازی آفلاین</Text><Text style={s.muted}>اطلاعات مشتریان، خدمات و نوبت‌ها روی همین گوشی نگهداری می‌شود.</Text></View><TouchableOpacity style={s.listCard} onPress={()=>setTab("about")}><Text style={s.cardTitle}>درباره ما</Text><Text style={s.muted}>معرفی برنامه، شرکت سازنده و اطلاعات نسخه</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={backup} disabled={backupBusy}><Text style={s.cardTitle}>{backupBusy?"در حال تهیه پشتیبان...":"پشتیبان‌گیری ساده"}</Text><Text style={s.muted}>{backupBusy?"لطفاً تا پایان ذخیره فایل برنامه را نبندید.":"ساخت فایل JSON و اشتراک‌گذاری آن؛ بدون رمزنگاری و بدون نیاز به رمز اصلی"}</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={restoreBackup}><Text style={s.cardTitle}>بازیابی پشتیبان</Text><Text style={s.muted}>انتخاب فایل پشتیبان؛ اطلاعات فعلی پس از تأیید جایگزین می‌شود</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={() => { setLocked(true); setTab("home"); }}><Text style={s.cardTitle}>قفل کردن برنامه</Text><Text style={s.muted}>برای خروج امن از محیط مدیریت</Text></TouchableOpacity><Text style={s.hint}>برای امنیت بیشتر، در شروع برنامه احراز هویت اثر انگشت فعال می‌شود و رمز اصلی نیز به‌عنوان راه جایگزین در دسترس است.</Text></Section>}
+        <View style={s.listCard}><Text style={s.cardTitle}>ذخیره‌سازی آفلاین</Text><Text style={s.muted}>اطلاعات مشتریان، خدمات و نوبت‌ها روی همین گوشی نگهداری می‌شود.</Text></View><TouchableOpacity style={s.listCard} onPress={()=>setTab("about")}><Text style={s.cardTitle}>درباره ما</Text><Text style={s.muted}>معرفی برنامه، شرکت سازنده و اطلاعات نسخه</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={backup} disabled={backupBusy}><Text style={s.cardTitle}>{backupBusy?"در حال تهیه پشتیبان...":"پشتیبان‌گیری ساده"}</Text><Text style={s.muted}>{backupBusy?"لطفاً تا پایان ذخیره فایل برنامه را نبندید.":"ذخیره مستقیم فایل پشتیبان در حافظه داخلی گوشی؛ بدون ارسال و بدون رمزنگاری"}</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={restoreBackup}><Text style={s.cardTitle}>بازیابی پشتیبان</Text><Text style={s.muted}>انتخاب فایل پشتیبان؛ اطلاعات فعلی پس از تأیید جایگزین می‌شود</Text></TouchableOpacity><TouchableOpacity style={s.listCard} onPress={() => { setLocked(true); setTab("home"); }}><Text style={s.cardTitle}>قفل کردن برنامه</Text><Text style={s.muted}>برای خروج امن از محیط مدیریت</Text></TouchableOpacity><Text style={s.hint}>برای امنیت بیشتر، در شروع برنامه احراز هویت اثر انگشت فعال می‌شود و رمز اصلی نیز به‌عنوان راه جایگزین در دسترس است.</Text></Section>}
     </ScrollView>
     <View style={s.navOuter}><View style={s.navFloating}><TouchableOpacity style={s.navItem} onPress={()=>setTab("home")}><Text style={[s.navIcon,tab==="home"&&s.navActive]}>⌂</Text><Text style={[s.navLabel,tab==="home"&&s.navActive]}>خانه</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("appointments")}><Text style={[s.navIcon,tab==="appointments"&&s.navActive]}>◷</Text><Text style={[s.navLabel,tab==="appointments"&&s.navActive]}>نوبت‌ها</Text></TouchableOpacity><TouchableOpacity style={s.navAdd} onPress={()=>{setEditAppointmentId(null);setCustomerId("");setServiceId("");setDate(localISO(new Date()));setTime("10:00");setModal("appointment");}}><Text style={s.navAddIcon}>＋</Text><Text style={s.navAddLabel}>ثبت نوبت</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("customers")}><Text style={[s.navIcon,tab==="customers"&&s.navActive]}>♙</Text><Text style={[s.navLabel,tab==="customers"&&s.navActive]}>مشتریان</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("settings")}><Text style={[s.navIcon,tab==="settings"&&s.navActive]}>⚙</Text><Text style={[s.navLabel,tab==="settings"&&s.navActive]}>پروفایل</Text></TouchableOpacity></View></View>
 
