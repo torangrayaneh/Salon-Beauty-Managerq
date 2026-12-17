@@ -648,7 +648,7 @@ export default function App() {
         }
       }
       if (!plain) throw new Error("فایل پشتیبان قابل خواندن نیست یا رمز فایل قدیمی اشتباه است.");
-      const data = JSON.parse(plain) as { salonProfile?: {name?:string;manager?:string;phone?:string;address?:string;cardNumber?:string;mapLink?:string}; customers: Customer[]; services: Service[]; appointments: Appointment[]; payments?: {id:number;appointment_id:number;amount:number;method:string;paid_at:string}[]; expenses?: Expense[]; expenseCategories?: {id:number;title:string}[] };
+      const data = JSON.parse(plain) as { salonProfile?: {name?:string;manager?:string;phone?:string;address?:string;cardNumber?:string;accountName?:string;mapLink?:string}; customers: Customer[]; services: Service[]; appointments: Appointment[]; payments?: {id:number;appointment_id:number;amount:number;method:string;paid_at:string}[]; expenses?: Expense[]; expenseCategories?: {id:number;title:string}[] };
       if (!Array.isArray(data.customers) || !Array.isArray(data.services) || !Array.isArray(data.appointments)) throw new Error("ساختار فایل پشتیبان معتبر نیست.");
       Alert.alert("تأیید بازیابی", "اطلاعات فعلی با اطلاعات فایل پشتیبان جایگزین می‌شود. ادامه می‌دهید؟", [
         { text: "انصراف", style: "cancel" },
