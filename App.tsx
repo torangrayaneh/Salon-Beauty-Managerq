@@ -29,6 +29,7 @@ const fromMinutes = (minutes: number) => String(Math.floor(minutes/60)).padStart
 function buildDayTimeline(items: Appointment[], dayDate?: string, now: Date = new Date()): DaySegment[] {
   const opening=7*60, closing=24*60;
   const isToday=dayDate===localISO(now);
+  const isPastDay=!!dayDate && dayDate<localISO(now);
   const current=now.getHours()*60+now.getMinutes();
   const booked=items
     .filter(a=>a.status!=="لغو")
@@ -48,7 +49,7 @@ function buildDayTimeline(items: Appointment[], dayDate?: string, now: Date = ne
     if(end<=start) continue;
     // A booked appointment always takes precedence over elapsed/free time.
     const booking=booked.find(x=>x.start<end&&x.end>start);
-    const kind:DaySegment["kind"]=booking ? "busy" : (isToday&&end<=current ? "past" : "free");
+    const kind:DaySegment["kind"]=booking ? "busy" : ((isPastDay || (isToday&&end<=current)) ? "past" : "free");
     const previous=result[result.length-1];
     if(previous&&previous.kind===kind&&((kind!=="busy")||previous.appointment?.id===booking?.a.id)&&toMinutes(previous.end)===start){
       previous.end=fromMinutes(end);
@@ -94,7 +95,7 @@ function verifySalonLicense(code: string, deviceId: string, phone: string) {
     const payload=JSON.parse(payloadText);
     const signatureWord=CryptoJS.enc.Base64.parse(parts[1].replace(/-/g,"+").replace(/_/g,"/"));
     const signatureHex=CryptoJS.enc.Hex.stringify(signatureWord);
-    const pem="-----BEGIN PUBLIC KEY-----\\n"+LICENSE_RSA_PUBLIC_KEY_B64.match(/.{1,64}/g)!.join("\\n")+"\\n-----END PUBLIC KEY-----";
+    const pem="-----BEGIN PUBLIC KEY-----\n"+LICENSE_RSA_PUBLIC_KEY_B64.match(/.{1,64}/g)!.join("\n")+"\n-----END PUBLIC KEY-----";
     const verifier=new KJUR.crypto.Signature({alg:"SHA256withRSA"});
     verifier.init(KEYUTIL.getKey(pem));
     verifier.updateString(payloadText);
@@ -176,7 +177,7 @@ const weekdayFa = (iso: string) => {
 };
 const weekFromSaturday = (base: Date, offset = 0) => {
   const start=new Date(base.getFullYear(),base.getMonth(),base.getDate());
-  start.setDate(start.getDate()+offset*7);
+  start.setDate(start.getDate()-((start.getDay()+1)%7)+offset*7);
   return Array.from({length:7},(_,i)=>{const d=new Date(start);d.setDate(start.getDate()+i);return localISO(d);});
 };
 
@@ -198,7 +199,7 @@ export default function App() {
   const [salonCardNumber, setSalonCardNumber] = useState("");
   const [salonAccountName, setSalonAccountName] = useState("");
   const [salonMapLink, setSalonMapLink] = useState("");
-  const [profileEditing, setProfileEditing] = useState(false);
+  const [profileEditing, setProfileEditing] = useState(true);
   const [salonInfoShareType, setSalonInfoShareType] = useState<"card"|"location"|null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   const [remindersEnabled, setRemindersEnabled] = useState(true);
@@ -251,7 +252,7 @@ export default function App() {
   useEffect(()=>{const timer=setInterval(()=>setLiveNow(new Date()),1000);return ()=>clearInterval(timer);},[]);
   const [weekOffset, setWeekOffset] = useState(0);
   const weekDates = useMemo(() => weekFromSaturday(new Date(),weekOffset), [weekOffset]);
-  const timeSlots = useMemo(() => Array.from({length:35},(_,i)=>{const n=420+i*30;return String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");}), []);
+  const timeSlots = useMemo(() => Array.from({length:34},(_,i)=>{const n=420+i*30;return String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");}), []);
 
   useEffect(() => {
     (async () => {
@@ -267,6 +268,11 @@ export default function App() {
       `);
       const appointmentColumns = db.getAllSync<{name:string}>("PRAGMA table_info(appointments)");
       if (!appointmentColumns.some(col=>col.name==="completed_at")) db.execSync("ALTER TABLE appointments ADD COLUMN completed_at TEXT DEFAULT ''");
+      if (!appointmentColumns.some(col=>col.name==="price")) db.execSync("ALTER TABLE appointments ADD COLUMN price INTEGER");
+      if (!appointmentColumns.some(col=>col.name==="duration")) db.execSync("ALTER TABLE appointments ADD COLUMN duration INTEGER");
+      if (!appointmentColumns.some(col=>col.name==="service_title")) db.execSync("ALTER TABLE appointments ADD COLUMN service_title TEXT");
+      // Backfill existing rows once; later service edits will not change historical appointments.
+      db.runSync("UPDATE appointments SET price=(SELECT price FROM services WHERE services.id=appointments.service_id), duration=(SELECT duration FROM services WHERE services.id=appointments.service_id), service_title=(SELECT title FROM services WHERE services.id=appointments.service_id) WHERE price IS NULL OR duration IS NULL OR service_title IS NULL OR service_title=''");
       DEFAULT_EXPENSE_TITLES.forEach(title=>db.runSync("INSERT OR IGNORE INTO expense_categories (title) VALUES (?)",title));
       const serviceCount = db.getFirstSync<{count:number}>("SELECT COUNT(*) AS count FROM services");
       if (!serviceCount?.count) {
@@ -291,6 +297,7 @@ export default function App() {
       ]);
       setHasPassword(!!saved);
       setSalonName(savedSalonName || "");
+      setProfileEditing(!savedSalonName?.trim());
       setManagerName(savedManagerName || "");
       setSalonPhone(savedSalonPhone || "");
       setSalonAddress(savedSalonAddress || "");
@@ -320,8 +327,8 @@ export default function App() {
   async function refresh() {
     setCustomers(db.getAllSync<Customer>("SELECT * FROM customers ORDER BY name"));
     setServices(db.getAllSync<Service>("SELECT * FROM services ORDER BY title"));
-    setAppointments(db.getAllSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, s.title service_title, s.price,
-      COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.appointment_id=a.id),0) paid_total, s.duration
+    setAppointments(db.getAllSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, COALESCE(NULLIF(a.service_title,''),s.title) service_title, COALESCE(a.price,s.price) price,
+      COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.appointment_id=a.id),0) paid_total, COALESCE(a.duration,s.duration) duration
       FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id
       ORDER BY a.date DESC, a.time DESC`));
     setExpenses(db.getAllSync<Expense>("SELECT * FROM expenses ORDER BY date DESC, id DESC"));
@@ -419,22 +426,25 @@ export default function App() {
     if (!customerId || !serviceId || !date.trim() || !time.trim()) return Alert.alert("اطلاعات ناقص", "مشتری، نوع خدمات، تاریخ و ساعت را انتخاب کنید.");
     const selectedAt=new Date(date.trim()+"T"+time.trim()+":00");
     if(!Number.isFinite(selectedAt.getTime()) || selectedAt.getTime()<=Date.now()) return Alert.alert("زمان گذشته", "ثبت یا ویرایش نوبت در زمان گذشته امکان‌پذیر نیست. لطفاً ساعت فعلی یا یک زمان آینده را انتخاب کنید.");
-    const selectedDuration=Math.max(30,services.find(v=>String(v.id)===serviceId)?.duration||60);
+    const selectedService=services.find(v=>String(v.id)===serviceId);
+    if(!selectedService) return Alert.alert("خدمت نامعتبر","لطفاً یک خدمت معتبر از فهرست انتخاب کنید.");
+    const selectedDuration=Math.max(30,Number(selectedService.duration)||60);
     const start=toMinutes(time), end=start+selectedDuration;
+    if(start<420 || start>=1440 || end>1440) return Alert.alert("بازه نامعتبر","ساعت شروع باید بین ۰۷:۰۰ تا ۲۳:۳۰ باشد و مدت خدمت باید حداکثر تا ساعت ۲۴:۰۰ پایان یابد.");
     const conflict=appointments.some(a=>a.id!==editAppointmentId&&a.date===date&&a.status!=="لغو"&&start<toMinutes(a.time)+Math.max(30,a.duration||60)&&end>toMinutes(a.time));
     if(conflict) return Alert.alert("تداخل نوبت", "این بازه زمانی با نوبت دیگری تداخل دارد. لطفاً ساعت آزاد دیگری انتخاب کنید.");
     if(editAppointmentId!==null){
-      db.runSync("UPDATE appointments SET customer_id=?,service_id=?,date=?,time=? WHERE id=?",Number(customerId),Number(serviceId),date.trim(),time.trim(),editAppointmentId);
-      const savedAppointment=db.getFirstSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, s.title service_title FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id WHERE a.id=?`,editAppointmentId);
-      if(savedAppointment) await scheduleAppointmentReminders(savedAppointment);
+      db.runSync("UPDATE appointments SET customer_id=?,service_id=?,date=?,time=?,price=?,duration=?,service_title=? WHERE id=?",Number(customerId),Number(serviceId),date.trim(),time.trim(),Number(selectedService?.price)||0,selectedDuration,selectedService?.title||"",editAppointmentId);
+      const savedAppointment=db.getFirstSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, COALESCE(NULLIF(a.service_title,''),s.title) service_title, COALESCE(a.price,s.price) price, COALESCE(a.duration,s.duration) duration FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id WHERE a.id=?`,editAppointmentId);
+      if(savedAppointment) { try { await scheduleAppointmentReminders(savedAppointment); } catch(e) { Alert.alert("هشدار یادآور","نوبت ذخیره شد اما تنظیم اعلان انجام نشد: "+String(e)); } }
       clearForm(); setModal(null); refresh();
       Alert.alert("ویرایش انجام شد","اطلاعات نوبت با موفقیت به‌روزرسانی شد.");
       return;
     }
-    db.runSync("INSERT INTO appointments (customer_id,service_id,date,time) VALUES (?,?,?,?)", Number(customerId), Number(serviceId), date.trim(), time.trim());
+    db.runSync("INSERT INTO appointments (customer_id,service_id,date,time,price,duration,service_title) VALUES (?,?,?,?,?,?,?)", Number(customerId), Number(serviceId), date.trim(), time.trim(), Number(selectedService?.price)||0, selectedDuration, selectedService?.title||"");
     const inserted=db.getFirstSync<{id:number}>("SELECT last_insert_rowid() AS id");
-    const savedAppointment=inserted?.id ? db.getFirstSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, s.title service_title FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id WHERE a.id=?`,inserted.id) : null;
-    if(savedAppointment) await scheduleAppointmentReminders(savedAppointment);
+    const savedAppointment=inserted?.id ? db.getFirstSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, COALESCE(NULLIF(a.service_title,''),s.title) service_title, COALESCE(a.price,s.price) price, COALESCE(a.duration,s.duration) duration FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id WHERE a.id=?`,inserted.id) : null;
+    if(savedAppointment) { try { await scheduleAppointmentReminders(savedAppointment); } catch(e) { Alert.alert("هشدار یادآور","نوبت ثبت شد اما تنظیم اعلان انجام نشد: "+String(e)); } }
     clearForm(); setModal(null); refresh();
     if(savedAppointment?.phone) setSmsConfirmAppointment(savedAppointment);
     Alert.alert("نوبت ثبت شد", "نوبت با موفقیت ثبت شد.");
@@ -443,7 +453,9 @@ export default function App() {
     setEditAppointmentId(a.id); setEditCustomerId(null); setEditServiceId(null);
     setCustomerId(String(a.customer_id)); setAppointmentCustomerQuery(a.customer_name||"");
     setServiceId(String(a.service_id)); setDate(a.date); setTime(a.time);
-    const dayDiff=Math.floor((new Date(a.date+"T12:00:00").getTime()-new Date(localISO(new Date())+"T12:00:00").getTime())/(7*86400000));
+    const selectedWeek=new Date(a.date+"T12:00:00"); selectedWeek.setDate(selectedWeek.getDate()-((selectedWeek.getDay()+1)%7));
+    const currentWeek=new Date(); currentWeek.setHours(12,0,0,0); currentWeek.setDate(currentWeek.getDate()-((currentWeek.getDay()+1)%7));
+    const dayDiff=Math.round((selectedWeek.getTime()-currentWeek.getTime())/(7*86400000));
     setWeekOffset(dayDiff); setModal("appointment");
   }
   function deleteAppointment(a: Appointment) {
@@ -467,9 +479,14 @@ export default function App() {
   function savePayment() {
     if (!paymentAppointment) return;
     const amount=Math.max(0,parseAmount(paymentAmount));
-    if (amount>0) db.runSync("INSERT INTO payments (appointment_id,amount,method,paid_at) VALUES (?,?,?,?)",paymentAppointment.id,amount,paymentMethod,new Date().toISOString());
+    const alreadyPaid=db.getFirstSync<{total:number}>("SELECT COALESCE(SUM(amount),0) total FROM payments WHERE appointment_id=?",paymentAppointment.id)?.total||0;
+    const remaining=Math.max(0,(paymentAppointment.price||0)-alreadyPaid);
+    if(amount>remaining) return Alert.alert("مبلغ بیشتر از مانده است","حداکثر مبلغ قابل ثبت برای این نوبت "+money(remaining)+" است.");
     const completedAt=completedHour+":"+completedMinute;
-    db.runSync("UPDATE appointments SET completed_at=?, status=? WHERE id=?",completedAt,"انجام‌شده",paymentAppointment.id);
+    db.withTransactionSync(()=>{
+      if (amount>0) db.runSync("INSERT INTO payments (appointment_id,amount,method,paid_at) VALUES (?,?,?,?)",paymentAppointment.id,amount,paymentMethod,new Date().toISOString());
+      db.runSync("UPDATE appointments SET completed_at=?, status=? WHERE id=?",completedAt,"انجام‌شده",paymentAppointment.id);
+    });
     setModal(null); setPaymentAppointment(null); refresh();
     Alert.alert("ثبت شد",amount>0?"دریافتی مشتری ثبت شد. مانده بدهی به‌روزرسانی شد.":"اتمام کار ثبت شد؛ مبلغ پرداخت‌نشده در فهرست بدهکاران باقی ماند.");
   }
@@ -550,14 +567,16 @@ export default function App() {
   }
 
   async function sendReminder(a: Appointment) {
-    if (!a.phone) return;
-    const message = `مشتری گرامی ${a.customer_name}، نوبت شما در سالن ${salonName || "زیبایی"} در تاریخ ${jalaliDate(a.date,{day:"numeric",month:"long",year:"numeric"})} (${weekdayFa(a.date)}) ساعت ${a.time} برای خدمت ${a.service_title} ثبت شده است. منتظر دیدار شما هستیم.`;
-    const available = await SMS.isAvailableAsync();
-    if (!available) return Alert.alert("پیامک در دسترس نیست", "امکان ارسال پیامک روی این دستگاه فراهم نیست.");
-    const result = await SMS.sendSMSAsync([a.phone], message);
-    if (Platform.OS==="android") Alert.alert("پیامک آماده شد", "متن پیامک با تاریخ شمسی در برنامه پیامک باز شد. برای ارسال نهایی، دکمه ارسال را در همان برنامه بزنید.");
-    else if (result.result === "sent") Alert.alert("پیامک", "پیامک ارسال شد.");
-    else Alert.alert("پیامک", "ارسال پیامک لغو شد.");
+    if (!a.phone?.trim()) return Alert.alert("شماره تماس موجود نیست","برای این مشتری شماره موبایل ثبت نشده است.");
+    try {
+      const message = `مشتری گرامی ${a.customer_name}، نوبت شما در سالن ${salonName || "زیبایی"} در تاریخ ${jalaliDate(a.date,{day:"numeric",month:"long",year:"numeric"})} (${weekdayFa(a.date)}) ساعت ${a.time} برای خدمت ${a.service_title} ثبت شده است. منتظر دیدار شما هستیم.`;
+      const available = await SMS.isAvailableAsync();
+      if (!available) return Alert.alert("پیامک در دسترس نیست", "امکان ارسال پیامک روی این دستگاه فراهم نیست.");
+      const result = await SMS.sendSMSAsync([a.phone], message);
+      if (Platform.OS==="android") Alert.alert("پیامک آماده شد", "متن پیامک با تاریخ شمسی در برنامه پیامک باز شد. برای ارسال نهایی، دکمه ارسال را در همان برنامه بزنید.");
+      else if (result.result === "sent") Alert.alert("پیامک", "پیامک ارسال شد.");
+      else Alert.alert("پیامک", "ارسال پیامک لغو شد.");
+    } catch(e) { Alert.alert("خطا در آماده‌سازی پیامک",String(e)); }
   }
   async function sendSalonInfoToCustomer(customer: Customer, requestedType?: "card"|"location") {
     const shareType=requestedType || salonInfoShareType;
@@ -618,7 +637,7 @@ export default function App() {
     Alert.alert("حذف مشخصات سالن", "اطلاعات ثبت‌شده سالن از این گوشی حذف شود؟ سوابق مشتریان و نوبت‌ها حذف نمی‌شوند.", [
       {text:"انصراف",style:"cancel"},
       {text:"حذف مشخصات",style:"destructive",onPress:async()=>{
-        const keys=["salon_profile_name","salon_profile_manager","salon_profile_address","salon_profile_card_number","salon_profile_account_name","salon_profile_map_link"];
+        const keys=["salon_profile_name","salon_profile_manager","salon_profile_phone","salon_profile_address","salon_profile_card_number","salon_profile_account_name","salon_profile_map_link"];
         await Promise.all(keys.map(key=>SecureStore.deleteItemAsync(key)));
         setSalonName("");setManagerName("");setSalonPhone("");setSalonAddress("");setSalonCardNumber("");setSalonAccountName("");setSalonMapLink("");
         setProfileEditing(false);
@@ -648,15 +667,19 @@ export default function App() {
     if (backupBusy) return;
     setBackupBusy(true);
     try {
+      const [customersData,servicesData,appointmentsData,paymentsData,expensesData,categoriesData]=await Promise.all([
+        db.getAllAsync("SELECT * FROM customers"),
+        db.getAllAsync("SELECT * FROM services"),
+        db.getAllAsync("SELECT * FROM appointments"),
+        db.getAllAsync("SELECT * FROM payments"),
+        db.getAllAsync("SELECT * FROM expenses"),
+        db.getAllAsync("SELECT * FROM expense_categories")
+      ]);
       const payload = {
-        format: "nobtik-backup", version: 3, createdAt: new Date().toISOString(),
+        format: "nobtik-backup", version: 4, createdAt: new Date().toISOString(),
         salonProfile: { name: salonName, manager: managerName, phone: salonPhone, address: salonAddress, cardNumber: salonCardNumber, accountName: salonAccountName, mapLink: salonMapLink },
-        customers: await db.getAllAsync("SELECT * FROM customers"),
-        services: await db.getAllAsync("SELECT * FROM services"),
-        appointments: await db.getAllAsync("SELECT * FROM appointments"),
-        payments: await db.getAllAsync("SELECT * FROM payments"),
-        expenses: await db.getAllAsync("SELECT * FROM expenses"),
-        expenseCategories: await db.getAllAsync("SELECT * FROM expense_categories")
+        customers: customersData, services: servicesData, appointments: appointmentsData,
+        payments: paymentsData, expenses: expensesData, expenseCategories: categoriesData
       };
       await new Promise(resolve => setTimeout(resolve, 50));
       const json = JSON.stringify(payload);
@@ -710,18 +733,21 @@ export default function App() {
       if (!Array.isArray(data.customers) || !Array.isArray(data.services) || !Array.isArray(data.appointments)) throw new Error("ساختار فایل پشتیبان معتبر نیست.");
       Alert.alert("تأیید بازیابی", "اطلاعات فعلی با اطلاعات فایل پشتیبان جایگزین می‌شود. ادامه می‌دهید؟", [
         { text: "انصراف", style: "cancel" },
-        { text: "بازیابی", style: "destructive", onPress: () => {
+        { text: "بازیابی", style: "destructive", onPress: async () => {
           try {
+            try { await Notifications.cancelAllScheduledNotificationsAsync(); } catch {}
             db.withTransactionSync(() => {
               db.runSync("DELETE FROM payments");
               db.runSync("DELETE FROM expenses");
               db.runSync("DELETE FROM expense_categories");
+              db.runSync("DELETE FROM appointment_reminders");
               db.runSync("DELETE FROM appointments");
               db.runSync("DELETE FROM customers");
               db.runSync("DELETE FROM services");
               data.customers.forEach(c => db.runSync("INSERT INTO customers (id,name,phone,note) VALUES (?,?,?,?)", c.id,c.name,c.phone,c.note||""));
               data.services.forEach(v => db.runSync("INSERT INTO services (id,title,price,duration) VALUES (?,?,?,?)", v.id,v.title,v.price,v.duration));
-              data.appointments.forEach(a => db.runSync("INSERT INTO appointments (id,customer_id,service_id,date,time,status,completed_at) VALUES (?,?,?,?,?,?,?)", a.id,a.customer_id,a.service_id,a.date,a.time,a.status||"ثبت‌شده",a.completed_at||""));
+              data.appointments.forEach(a => db.runSync("INSERT INTO appointments (id,customer_id,service_id,date,time,status,completed_at,price,duration,service_title) VALUES (?,?,?,?,?,?,?,?,?,?)", a.id,a.customer_id,a.service_id,a.date,a.time,a.status||"ثبت‌شده",a.completed_at||"",a.price??null,a.duration??null,a.service_title??null));
+              db.runSync("UPDATE appointments SET price=(SELECT price FROM services WHERE services.id=appointments.service_id), duration=(SELECT duration FROM services WHERE services.id=appointments.service_id), service_title=(SELECT title FROM services WHERE services.id=appointments.service_id) WHERE price IS NULL OR duration IS NULL OR service_title IS NULL OR service_title=''");
               (data.payments||[]).forEach(p=>db.runSync("INSERT INTO payments (id,appointment_id,amount,method,paid_at) VALUES (?,?,?,?,?)",p.id,p.appointment_id,p.amount,p.method,p.paid_at));
               (data.expenseCategories||[]).forEach(c=>db.runSync("INSERT OR IGNORE INTO expense_categories (id,title) VALUES (?,?)",c.id,c.title));
               (data.expenses||[]).forEach(e=>db.runSync("INSERT INTO expenses (id,title,amount,date,note) VALUES (?,?,?,?,?)",e.id,e.title,e.amount,e.date,e.note||""));
@@ -729,13 +755,19 @@ export default function App() {
             });
             if (data.salonProfile) {
               const profile=data.salonProfile;
-              setSalonName(profile.name||""); setManagerName(profile.manager||""); setSalonPhone(profile.phone||""); setSalonAddress(profile.address||""); setSalonCardNumber(profile.cardNumber||""); setSalonMapLink(profile.mapLink||"");
+              setSalonName(profile.name||""); setManagerName(profile.manager||""); setSalonPhone(profile.phone||""); setSalonAddress(profile.address||""); setSalonCardNumber(profile.cardNumber||""); setSalonAccountName(profile.accountName||""); setSalonMapLink(profile.mapLink||""); setProfileEditing(!profile.name?.trim());
               Promise.all([
                 SecureStore.setItemAsync("salon_profile_name",profile.name||""), SecureStore.setItemAsync("salon_profile_manager",profile.manager||""), SecureStore.setItemAsync("salon_profile_phone",profile.phone||""), SecureStore.setItemAsync("salon_profile_address",profile.address||""), SecureStore.setItemAsync("salon_profile_card_number",profile.cardNumber||""), SecureStore.setItemAsync("salon_profile_account_name",profile.accountName||""), SecureStore.setItemAsync("salon_profile_map_link",profile.mapLink||"")
               ]).catch(e=>Alert.alert("هشدار", "اطلاعات سالن بازیابی شد اما ذخیره پروفایل کامل نشد: "+String(e)));
             }
             refresh();
-            Alert.alert("بازیابی انجام شد", "اطلاعات پشتیبان با موفقیت بازیابی شد.");
+            const restoredAppointments=db.getAllSync<Appointment>("SELECT a.*, c.name customer_name, c.phone, COALESCE(NULLIF(a.service_title,''),s.title) service_title, COALESCE(a.price,s.price) price, COALESCE(a.duration,s.duration) duration FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id");
+            for(const appointment of restoredAppointments) {
+              if(appointment.status!=="لغو" && appointment.status!=="انجام‌شده" && new Date(appointment.date+"T"+appointment.time+":00").getTime()>Date.now()) {
+                try { await scheduleAppointmentReminders(appointment); } catch {}
+              }
+            }
+            Alert.alert("بازیابی انجام شد", "اطلاعات پشتیبان با موفقیت بازیابی شد و یادآورهای نوبت‌های آینده دوباره تنظیم شدند.");
           } catch (e) { Alert.alert("خطا در بازیابی", String(e)); }
         }}
       ]);
@@ -750,7 +782,7 @@ export default function App() {
   const expenseTotal=expenses.reduce((sum,e)=>sum+e.amount,0);
   const netBalance=revenue-expenseTotal;
   const monthKey=jalaliMonthKey(today);
-  const monthlyRevenue=appointments.filter(a=>jalaliMonthKey(a.date)===monthKey).reduce((sum,a)=>sum+(a.paid_total||0),0);
+  const monthlyRevenue=useMemo(()=>db.getAllSync<{amount:number;paid_at:string}>("SELECT amount,paid_at FROM payments").filter(p=>jalaliMonthKey(localISO(new Date(p.paid_at)))===monthKey).reduce((sum,p)=>sum+p.amount,0),[monthKey,appointments]);
   const monthlyExpenses=expenses.filter(e=>jalaliMonthKey(e.date)===monthKey).reduce((sum,e)=>sum+e.amount,0);
   const debtors = appointments.filter(a => a.status!=="لغو" && (a.price||0)>(a.paid_total||0));
 
@@ -942,8 +974,8 @@ export default function App() {
               {buildDayTimeline(appointments.filter(a=>a.date===date),date,liveNow).map((seg,i)=><View key={"day-seg-"+i} style={s.daySegment}><View style={[s.daySegmentBadge,seg.kind==="busy"?s.scheduleBusy:seg.kind==="past"?s.schedulePast:s.scheduleFree]}><Text style={s.scheduleStatusText}>{seg.kind==="busy"?"اشغال":seg.kind==="past"?"گذشته":"آزاد"}</Text></View><View style={{flex:1,alignItems:"flex-end"}}><Text style={s.scheduleTime}>{seg.start} تا {seg.end}</Text><Text style={s.scheduleCustomer}>{seg.kind==="busy" ? (seg.appointment?.customer_name||"مشتری") : seg.kind==="past" ? "زمان سپری‌شده؛ امکان رزرو ندارد" : "بازه خالی برای رزرو"}</Text></View></View>)}
               <Text style={s.fieldLabel}>انتخاب ساعت شروع</Text>
               <View style={s.timeGrid}>{timeSlots.map(slot=>{
-                const slotStart=toMinutes(slot); const selectedDuration=Math.max(30,services.find(v=>String(v.id)===serviceId)?.duration||60); const occupied=appointments.some(a=>a.date===date&&a.status!=="لغو"&&slotStart<toMinutes(a.time)+Math.max(30,a.duration||60)&&slotStart+selectedDuration>toMinutes(a.time)); const now=new Date(); const today=localISO(now); const past=date<today||(date===today&&slotStart<=now.getHours()*60+now.getMinutes());
-                return <TouchableOpacity key={slot} disabled={occupied||past} style={[s.timeCell,time===slot&&s.timeCellOn,(occupied||past)&&s.timeCellBusy]} onPress={()=>setTime(slot)}>
+                const slotStart=toMinutes(slot); const selectedDuration=Math.max(30,services.find(v=>String(v.id)===serviceId)?.duration||60); const occupied=appointments.some(a=>a.date===date&&a.status!=="لغو"&&slotStart<toMinutes(a.time)+Math.max(30,a.duration||60)&&slotStart+selectedDuration>toMinutes(a.time)); const outsideHours=slotStart+selectedDuration>1440; const now=new Date(); const today=localISO(now); const past=date<today||(date===today&&slotStart<=now.getHours()*60+now.getMinutes());
+                return <TouchableOpacity key={slot} disabled={occupied||past||outsideHours} style={[s.timeCell,time===slot&&s.timeCellOn,(occupied||past||outsideHours)&&s.timeCellBusy]} onPress={()=>setTime(slot)}>
                   <Text style={[s.timeText,time===slot&&s.timeTextOn,(occupied||past)&&s.timeTextBusy]}>{slot}</Text>
                 </TouchableOpacity>;
               })}</View>

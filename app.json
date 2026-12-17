@@ -1,14 +1,14 @@
 {
   "expo": {
-    "name": "مدیریت سالن زیبایی",
+    "name": "نوبتیک",
     "slug": "salon-beauty-manager",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "android": {
       "package": "com.torangrayaneh.salonmanager",
-      "versionCode": 3,
+      "versionCode": 4,
       "adaptiveIcon": {
         "backgroundColor": "#21152F",
         "foregroundImage": "./assets/salon-icon.png"
