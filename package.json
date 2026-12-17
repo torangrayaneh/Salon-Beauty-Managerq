@@ -25,7 +25,9 @@
     "expo-application": "~7.0.8",
     "tweetnacl": "^1.0.3",
     "jsrsasign": "^11.1.0",
-    "expo-notifications": "~0.32.17"
+    "expo-notifications": "~0.32.17",
+    "ir-banks-info": "^1.1.4",
+    "react-native-svg": "15.12.1"
   },
   "devDependencies": {
     "@types/crypto-js": "^4.2.2",
