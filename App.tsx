@@ -723,12 +723,14 @@ export default function App() {
       if (!Array.isArray(data.customers) || !Array.isArray(data.services) || !Array.isArray(data.appointments)) throw new Error("ساختار فایل پشتیبان معتبر نیست.");
       Alert.alert("تأیید بازیابی", "اطلاعات فعلی با اطلاعات فایل پشتیبان جایگزین می‌شود. ادامه می‌دهید؟", [
         { text: "انصراف", style: "cancel" },
-        { text: "بازیابی", style: "destructive", onPress: () => {
+        { text: "بازیابی", style: "destructive", onPress: async () => {
           try {
+            await Notifications.cancelAllScheduledNotificationsAsync();
             db.withTransactionSync(() => {
               db.runSync("DELETE FROM payments");
               db.runSync("DELETE FROM expenses");
               db.runSync("DELETE FROM expense_categories");
+              db.runSync("DELETE FROM appointment_reminders");
               db.runSync("DELETE FROM appointments");
               db.runSync("DELETE FROM customers");
               db.runSync("DELETE FROM services");
