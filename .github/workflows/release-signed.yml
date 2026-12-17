@@ -56,31 +56,32 @@ jobs:
           path = Path("android/app/build.gradle")
           source = path.read_text()
           marker = "    buildTypes {"
-          signing = """    signingConfigs {
-                  release {
-                      storeFile file("release-key.jks")
-                      storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
-                      keyAlias System.getenv("ANDROID_KEY_ALIAS")
-                      keyPassword System.getenv("ANDROID_KEY_PASSWORD")
-                  }
-              }
-
+          signing_marker = "    signingConfigs {\\n"
+          release_signing = """        release {
+              storeFile file("release-key.jks")
+              storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+              keyAlias System.getenv("ANDROID_KEY_ALIAS")
+              keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+          }
           """
-          if "signingConfigs {\n        release" not in source:
-              if marker not in source:
-                  raise SystemExit("Could not locate Android buildTypes block")
-              source = source.replace(marker, signing + marker, 1)
-          start = source.find("        release {", source.find(marker))
+          if signing_marker in source:
+              source = source.replace(signing_marker, signing_marker + release_signing, 1)
+          elif marker in source:
+              source = source.replace(marker, "    signingConfigs {\\n" + release_signing + "    }\\n\\n" + marker, 1)
+          else:
+              raise SystemExit("Could not locate Android signing/buildTypes blocks")
+          build_types = source.find(marker)
+          start = source.find("        release {", build_types)
           if start < 0:
               raise SystemExit("Could not locate release build type")
-          end = source.find("\n        }", start)
+          end = source.find("\\n        }", start)
           if end < 0:
               raise SystemExit("Could not locate end of release build type")
-          block = source[start:end]
-          block = block.replace("signingConfig signingConfigs.debug", "signingConfig signingConfigs.release")
-          if "signingConfig signingConfigs.release" not in block:
-              block = block.replace("release {", "release {\n            signingConfig signingConfigs.release", 1)
-          source = source[:start] + block + source[end:]
+          release_block = source[start:end]
+          release_block = release_block.replace("signingConfig signingConfigs.debug", "signingConfig signingConfigs.release")
+          if "signingConfig signingConfigs.release" not in release_block:
+              release_block = release_block.replace("release {", "release {\\n            signingConfig signingConfigs.release", 1)
+          source = source[:start] + release_block + source[end:]
           path.write_text(source)
           PY
 
