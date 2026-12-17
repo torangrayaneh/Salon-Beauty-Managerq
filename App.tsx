@@ -767,7 +767,7 @@ export default function App() {
 
 
   if (!ready) return <SafeAreaView style={s.center}><Text style={s.brand}>در حال آماده‌سازی سالن...</Text></SafeAreaView>;
-  if (trialExpired && !activated) return <SafeAreaView style={s.lockScreen}>
+  if (trialExpired && !activated) return <SafeAreaView style={s.lockScreen}><KeyboardAvoidingView behavior={Platform.OS==="ios"?"padding":"height"} style={{flex:1,width:"100%"}}><ScrollView contentContainerStyle={{flexGrow:1,justifyContent:"center",paddingVertical:24}} keyboardShouldPersistTaps="handled">
     <StatusBar barStyle="light-content" />
     <Image source={require("./assets/salon-icon.png")} style={s.lockLogo} resizeMode="contain" />
     <Text style={s.lockTitle}>فعال‌سازی مدیریت سالن</Text>
@@ -783,8 +783,8 @@ export default function App() {
     }}><Text style={s.primaryText}>فعال‌سازی برنامه</Text></TouchableOpacity>
     <Text selectable style={s.lockProfileText}>شناسه دستگاه: {deviceId}</Text>
     <Text style={s.lockProfileText}>برای دریافت کد اختصاصی، شناسه دستگاه و شماره مدیر را به صادرکننده لایسنس بدهید.</Text>
-  </SafeAreaView>;
-  if (locked) return <SafeAreaView style={s.lockScreen}>
+  </ScrollView></KeyboardAvoidingView></SafeAreaView>;
+  if (locked) return <SafeAreaView style={s.lockScreen}><KeyboardAvoidingView behavior={Platform.OS==="ios"?"padding":"height"} style={{flex:1,width:"100%"}}><ScrollView contentContainerStyle={{flexGrow:1,justifyContent:"center",paddingVertical:24}} keyboardShouldPersistTaps="handled">
     <StatusBar barStyle="light-content" />
     <Image source={require("./assets/salon-icon.png")} style={s.lockLogo} resizeMode="contain" />
     <Text style={s.lockTitle}>{salonName || "مدیریت سالن زیبایی"}</Text>
@@ -795,7 +795,7 @@ export default function App() {
     <TextInput style={s.lockInput} value={password} onChangeText={setPassword} placeholder="رمز اصلی" placeholderTextColor="#B9A9C9" secureTextEntry />
     <TouchableOpacity style={s.primaryWide} onPress={unlock}><Text style={s.primaryText}>{hasPassword ? "ورود به برنامه" : "ثبت رمز و شروع"}</Text></TouchableOpacity>
     {hasPassword && <TouchableOpacity style={s.bioButton} onPress={biometric}><Text style={s.bioText}>ورود با اثر انگشت</Text></TouchableOpacity>}
-  </SafeAreaView>;
+  </ScrollView></KeyboardAvoidingView></SafeAreaView>;
 
   return <SafeAreaView style={s.safe}>
     <StatusBar barStyle="dark-content" backgroundColor={BG} />
@@ -877,9 +877,9 @@ export default function App() {
 
     {drawerOpen && <View style={s.drawerLayer}><TouchableOpacity style={s.drawerScrim} activeOpacity={1} onPress={()=>setDrawerOpen(false)}/><View style={s.drawerPanel}><View style={s.drawerBrand}><Image source={require("./assets/salon-icon.png")} style={s.drawerLogo} resizeMode="contain"/><Text style={s.drawerTitle}>نوبتیک</Text><Text style={s.drawerCaption}>مدیریت حرفه‌ای سالن زیبایی</Text></View>{([{key:"services",icon:"✧",label:"خدمات سالن"},{key:"finance",icon:"﷼",label:"امور مالی"},{key:"reports",icon:"▤",label:"گزارش‌ها"},{key:"about",icon:"ⓘ",label:"درباره نوبتیک"},{key:"settings",icon:"⚙",label:"تنظیمات و امنیت"}] as const).map(item=><TouchableOpacity key={item.key} style={s.drawerItem} onPress={()=>{setTab(item.key);setDrawerOpen(false);}}><Text style={s.drawerItemIcon}>{item.icon}</Text><Text style={s.drawerItemText}>{item.label}</Text></TouchableOpacity>)}<TouchableOpacity style={s.drawerItem} onPress={()=>{setEditExpenseId(null);setExpenseTitle("");setExpenseAmount("");setExpenseDate(jalaliToday());setExpenseNote("");setExpenseDropdownOpen(false);setModal("expense");setDrawerOpen(false);}}><Text style={s.drawerItemIcon}>＋</Text><Text style={s.drawerItemText}>ثبت هزینه جدید</Text></TouchableOpacity><View style={s.drawerFoot}><Text style={s.drawerFootText}>اطلاعات شما به‌صورت آفلاین روی دستگاه نگهداری می‌شود.</Text></View></View></View>}
     <Modal visible={!!modal} transparent animationType="slide" onRequestClose={() => setModal(null)}>
-      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={s.modalShade}>
-        <View style={s.modalBox}><Text style={s.modalTitle}>{modal==="customer" ? (editCustomerId!==null?"ویرایش مشخصات مشتری":"ثبت مشتری جدید") : modal==="service" ? (editServiceId!==null?"ویرایش خدمت":"تعریف نوع خدمات جدید") : modal==="payment" ? "اتمام کار و ثبت دریافتی" : modal==="expense" ? (editExpenseId!==null?"ویرایش هزینه":"ثبت هزینه جدید") : editAppointmentId!==null ? "ویرایش نوبت" : "ثبت نوبت جدید"}</Text>
-          <ScrollView keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={0} style={s.modalShade}>
+        <View style={[s.modalBox,{flexShrink:1,maxHeight:"85%"}]}><Text style={s.modalTitle}>{modal==="customer" ? (editCustomerId!==null?"ویرایش مشخصات مشتری":"ثبت مشتری جدید") : modal==="service" ? (editServiceId!==null?"ویرایش خدمت":"تعریف نوع خدمات جدید") : modal==="payment" ? "اتمام کار و ثبت دریافتی" : modal==="expense" ? (editExpenseId!==null?"ویرایش هزینه":"ثبت هزینه جدید") : editAppointmentId!==null ? "ویرایش نوبت" : "ثبت نوبت جدید"}</Text>
+          <ScrollView style={{flexShrink:1}} contentContainerStyle={{paddingBottom:20}} keyboardShouldPersistTaps="handled">
             {modal==="customer" && <><Field label="نام مشتری" value={name} onChange={setName} placeholder="نام و نام خانوادگی"/><Field label="شماره موبایل" value={phone} onChange={setPhone} placeholder="09xxxxxxxxx" keyboard="phone-pad"/><Field label="یادداشت (اختیاری)" value={note} onChange={setNote} placeholder="توضیحات"/></>}
             {modal==="service" && <><Field label="نام نوع خدمات" value={serviceTitle} onChange={setServiceTitle} placeholder="مثلاً کوتاهی مو"/><Field label="مبلغ (تومان)" value={price} onChange={v=>setPrice(formatAmountInput(v))} placeholder="مثلاً ۳۵۰,۰۰۰" keyboard="decimal-pad"/><Field label="مدت زمان (دقیقه)" value={duration} onChange={setDuration} placeholder="۶۰" keyboard="numeric"/></>}
             {modal==="expense" && <>
