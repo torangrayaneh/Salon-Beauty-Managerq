@@ -665,15 +665,19 @@ export default function App() {
     if (backupBusy) return;
     setBackupBusy(true);
     try {
+      const [customersData,servicesData,appointmentsData,paymentsData,expensesData,categoriesData]=await Promise.all([
+        db.getAllAsync("SELECT * FROM customers"),
+        db.getAllAsync("SELECT * FROM services"),
+        db.getAllAsync("SELECT * FROM appointments"),
+        db.getAllAsync("SELECT * FROM payments"),
+        db.getAllAsync("SELECT * FROM expenses"),
+        db.getAllAsync("SELECT * FROM expense_categories")
+      ]);
       const payload = {
-        format: "nobtik-backup", version: 3, createdAt: new Date().toISOString(),
+        format: "nobtik-backup", version: 4, createdAt: new Date().toISOString(),
         salonProfile: { name: salonName, manager: managerName, phone: salonPhone, address: salonAddress, cardNumber: salonCardNumber, accountName: salonAccountName, mapLink: salonMapLink },
-        customers: await db.getAllAsync("SELECT * FROM customers"),
-        services: await db.getAllAsync("SELECT * FROM services"),
-        appointments: await db.getAllAsync("SELECT * FROM appointments"),
-        payments: await db.getAllAsync("SELECT * FROM payments"),
-        expenses: await db.getAllAsync("SELECT * FROM expenses"),
-        expenseCategories: await db.getAllAsync("SELECT * FROM expense_categories")
+        customers: customersData, services: servicesData, appointments: appointmentsData,
+        payments: paymentsData, expenses: expensesData, expenseCategories: categoriesData
       };
       await new Promise(resolve => setTimeout(resolve, 50));
       const json = JSON.stringify(payload);
