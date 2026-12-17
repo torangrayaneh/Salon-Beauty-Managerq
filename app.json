@@ -13,7 +13,8 @@
         "backgroundColor": "#21152F",
         "foregroundImage": "./assets/salon-icon.png"
       },
-      "permissions": []
+      "permissions": [],
+      "softwareKeyboardLayoutMode": "resize"
     },
     "plugins": [
       "expo-sqlite",
