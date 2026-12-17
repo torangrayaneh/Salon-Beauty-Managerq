@@ -198,7 +198,7 @@ export default function App() {
   const [salonCardNumber, setSalonCardNumber] = useState("");
   const [salonAccountName, setSalonAccountName] = useState("");
   const [salonMapLink, setSalonMapLink] = useState("");
-  const [profileEditing, setProfileEditing] = useState(false);
+  const [profileEditing, setProfileEditing] = useState(true);
   const [salonInfoShareType, setSalonInfoShareType] = useState<"card"|"location"|null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   const [remindersEnabled, setRemindersEnabled] = useState(true);
@@ -251,7 +251,7 @@ export default function App() {
   useEffect(()=>{const timer=setInterval(()=>setLiveNow(new Date()),1000);return ()=>clearInterval(timer);},[]);
   const [weekOffset, setWeekOffset] = useState(0);
   const weekDates = useMemo(() => weekFromSaturday(new Date(),weekOffset), [weekOffset]);
-  const timeSlots = useMemo(() => Array.from({length:35},(_,i)=>{const n=420+i*30;return String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");}), []);
+  const timeSlots = useMemo(() => Array.from({length:34},(_,i)=>{const n=420+i*30;return String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");}), []);
 
   useEffect(() => {
     (async () => {
@@ -291,6 +291,7 @@ export default function App() {
       ]);
       setHasPassword(!!saved);
       setSalonName(savedSalonName || "");
+      setProfileEditing(!savedSalonName?.trim());
       setManagerName(savedManagerName || "");
       setSalonPhone(savedSalonPhone || "");
       setSalonAddress(savedSalonAddress || "");
@@ -467,9 +468,14 @@ export default function App() {
   function savePayment() {
     if (!paymentAppointment) return;
     const amount=Math.max(0,parseAmount(paymentAmount));
-    if (amount>0) db.runSync("INSERT INTO payments (appointment_id,amount,method,paid_at) VALUES (?,?,?,?)",paymentAppointment.id,amount,paymentMethod,new Date().toISOString());
+    const alreadyPaid=db.getFirstSync<{total:number}>("SELECT COALESCE(SUM(amount),0) total FROM payments WHERE appointment_id=?",paymentAppointment.id)?.total||0;
+    const remaining=Math.max(0,(paymentAppointment.price||0)-alreadyPaid);
+    if(amount>remaining) return Alert.alert("مبلغ بیشتر از مانده است","حداکثر مبلغ قابل ثبت برای این نوبت "+money(remaining)+" است.");
     const completedAt=completedHour+":"+completedMinute;
-    db.runSync("UPDATE appointments SET completed_at=?, status=? WHERE id=?",completedAt,"انجام‌شده",paymentAppointment.id);
+    db.withTransactionSync(()=>{
+      if (amount>0) db.runSync("INSERT INTO payments (appointment_id,amount,method,paid_at) VALUES (?,?,?,?)",paymentAppointment.id,amount,paymentMethod,new Date().toISOString());
+      db.runSync("UPDATE appointments SET completed_at=?, status=? WHERE id=?",completedAt,"انجام‌شده",paymentAppointment.id);
+    });
     setModal(null); setPaymentAppointment(null); refresh();
     Alert.alert("ثبت شد",amount>0?"دریافتی مشتری ثبت شد. مانده بدهی به‌روزرسانی شد.":"اتمام کار ثبت شد؛ مبلغ پرداخت‌نشده در فهرست بدهکاران باقی ماند.");
   }
@@ -618,7 +624,7 @@ export default function App() {
     Alert.alert("حذف مشخصات سالن", "اطلاعات ثبت‌شده سالن از این گوشی حذف شود؟ سوابق مشتریان و نوبت‌ها حذف نمی‌شوند.", [
       {text:"انصراف",style:"cancel"},
       {text:"حذف مشخصات",style:"destructive",onPress:async()=>{
-        const keys=["salon_profile_name","salon_profile_manager","salon_profile_address","salon_profile_card_number","salon_profile_account_name","salon_profile_map_link"];
+        const keys=["salon_profile_name","salon_profile_manager","salon_profile_phone","salon_profile_address","salon_profile_card_number","salon_profile_account_name","salon_profile_map_link"];
         await Promise.all(keys.map(key=>SecureStore.deleteItemAsync(key)));
         setSalonName("");setManagerName("");setSalonPhone("");setSalonAddress("");setSalonCardNumber("");setSalonAccountName("");setSalonMapLink("");
         setProfileEditing(false);
@@ -729,7 +735,7 @@ export default function App() {
             });
             if (data.salonProfile) {
               const profile=data.salonProfile;
-              setSalonName(profile.name||""); setManagerName(profile.manager||""); setSalonPhone(profile.phone||""); setSalonAddress(profile.address||""); setSalonCardNumber(profile.cardNumber||""); setSalonMapLink(profile.mapLink||"");
+              setSalonName(profile.name||""); setManagerName(profile.manager||""); setSalonPhone(profile.phone||""); setSalonAddress(profile.address||""); setSalonCardNumber(profile.cardNumber||""); setSalonAccountName(profile.accountName||""); setSalonMapLink(profile.mapLink||""); setProfileEditing(!profile.name?.trim());
               Promise.all([
                 SecureStore.setItemAsync("salon_profile_name",profile.name||""), SecureStore.setItemAsync("salon_profile_manager",profile.manager||""), SecureStore.setItemAsync("salon_profile_phone",profile.phone||""), SecureStore.setItemAsync("salon_profile_address",profile.address||""), SecureStore.setItemAsync("salon_profile_card_number",profile.cardNumber||""), SecureStore.setItemAsync("salon_profile_account_name",profile.accountName||""), SecureStore.setItemAsync("salon_profile_map_link",profile.mapLink||"")
               ]).catch(e=>Alert.alert("هشدار", "اطلاعات سالن بازیابی شد اما ذخیره پروفایل کامل نشد: "+String(e)));
@@ -750,7 +756,7 @@ export default function App() {
   const expenseTotal=expenses.reduce((sum,e)=>sum+e.amount,0);
   const netBalance=revenue-expenseTotal;
   const monthKey=jalaliMonthKey(today);
-  const monthlyRevenue=appointments.filter(a=>jalaliMonthKey(a.date)===monthKey).reduce((sum,a)=>sum+(a.paid_total||0),0);
+  const monthlyRevenue=db.getAllSync<{amount:number;paid_at:string}>("SELECT amount,paid_at FROM payments").filter(p=>jalaliMonthKey(localISO(new Date(p.paid_at)))===monthKey).reduce((sum,p)=>sum+p.amount,0);
   const monthlyExpenses=expenses.filter(e=>jalaliMonthKey(e.date)===monthKey).reduce((sum,e)=>sum+e.amount,0);
   const debtors = appointments.filter(a => a.status!=="لغو" && (a.price||0)>(a.paid_total||0));
 
