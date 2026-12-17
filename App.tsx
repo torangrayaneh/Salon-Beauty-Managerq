@@ -267,6 +267,11 @@ export default function App() {
       `);
       const appointmentColumns = db.getAllSync<{name:string}>("PRAGMA table_info(appointments)");
       if (!appointmentColumns.some(col=>col.name==="completed_at")) db.execSync("ALTER TABLE appointments ADD COLUMN completed_at TEXT DEFAULT ''");
+      if (!appointmentColumns.some(col=>col.name==="price")) db.execSync("ALTER TABLE appointments ADD COLUMN price INTEGER");
+      if (!appointmentColumns.some(col=>col.name==="duration")) db.execSync("ALTER TABLE appointments ADD COLUMN duration INTEGER");
+      if (!appointmentColumns.some(col=>col.name==="service_title")) db.execSync("ALTER TABLE appointments ADD COLUMN service_title TEXT");
+      // Backfill existing rows once; later service edits will not change historical appointments.
+      db.runSync("UPDATE appointments SET price=(SELECT price FROM services WHERE services.id=appointments.service_id), duration=(SELECT duration FROM services WHERE services.id=appointments.service_id), service_title=(SELECT title FROM services WHERE services.id=appointments.service_id) WHERE price IS NULL OR duration IS NULL OR service_title IS NULL OR service_title=''");
       DEFAULT_EXPENSE_TITLES.forEach(title=>db.runSync("INSERT OR IGNORE INTO expense_categories (title) VALUES (?)",title));
       const serviceCount = db.getFirstSync<{count:number}>("SELECT COUNT(*) AS count FROM services");
       if (!serviceCount?.count) {
