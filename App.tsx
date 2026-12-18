@@ -304,11 +304,16 @@ export default function App() {
       if(!savedDevice) await SecureStore.setItemAsync("salon_device_id",stableDeviceId);
       setDeviceId(stableDeviceId);
       const now=Date.now();
-      const start=Number(savedTrialStart)||now;
+      const parsedTrialStart=Number(savedTrialStart);
+      const validTrialStart=Number.isSafeInteger(parsedTrialStart)&&parsedTrialStart>0&&parsedTrialStart<=now+5*60*1000;
+      const start=validTrialStart?parsedTrialStart:now;
       if(!savedTrialStart) await SecureStore.setItemAsync("salon_trial_started_at",String(start));
+      else if(!validTrialStart) setTrialClockInvalid(true);
       setTrialStartedAt(start);
-      const lastSeen=Number(savedLastSeen)||now;
-      if(now+5*60*1000<lastSeen) setTrialClockInvalid(true);
+      const parsedLastSeen=Number(savedLastSeen);
+      const validLastSeen=Number.isSafeInteger(parsedLastSeen)&&parsedLastSeen>0;
+      const lastSeen=validLastSeen?parsedLastSeen:now;
+      if((validLastSeen&&now+5*60*1000<lastSeen)||(!!savedLastSeen&&!validLastSeen)) setTrialClockInvalid(true);
       await SecureStore.setItemAsync("salon_trial_last_seen",String(Math.max(now,lastSeen)));
       if(savedLicense && verifySalonLicense(savedLicense,stableDeviceId,savedLicensePhone||savedSalonPhone||"")) setActivated(true);
       await refresh();
@@ -783,7 +788,7 @@ export default function App() {
     <TextInput style={s.lockInput} value={activationPhone} onChangeText={setActivationPhone} placeholder="شماره تلفن مدیر" placeholderTextColor="#B9A9C9" keyboardType="phone-pad" />
     <TextInput style={[s.lockInput,{marginTop:12}]} value={activationCode} onChangeText={setActivationCode} placeholder="کد فعال‌سازی" placeholderTextColor="#B9A9C9" autoCapitalize="characters" />
     <TouchableOpacity style={s.primaryWide} onPress={async()=>{
-      const normalized=activationPhone.replace(/[^0-9]/g,"");
+      const normalized=activationPhone.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^0-9]/g,"");
       if(normalized.length<10) return Alert.alert("شماره نامعتبر","شماره تلفن مدیر را کامل وارد کنید.");
       if(!verifySalonLicense(activationCode,deviceId,activationPhone)) return Alert.alert("کد نامعتبر","این کد برای شناسه این گوشی و شماره مدیر صادر نشده است.");
       await Promise.all([SecureStore.setItemAsync("salon_activation_license",activationCode.trim()),SecureStore.setItemAsync("salon_profile_phone",activationPhone.trim()),SecureStore.setItemAsync("salon_license_phone",activationPhone.trim())]);
