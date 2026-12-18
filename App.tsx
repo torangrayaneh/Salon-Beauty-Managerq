@@ -325,8 +325,8 @@ export default function App() {
   async function refresh() {
     setCustomers(db.getAllSync<Customer>("SELECT * FROM customers ORDER BY name"));
     setServices(db.getAllSync<Service>("SELECT * FROM services ORDER BY title"));
-    setAppointments(db.getAllSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, s.title service_title, s.price,
-      COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.appointment_id=a.id),0) paid_total, s.duration
+    setAppointments(db.getAllSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, s.title service_title, COALESCE(s.price,0) AS price,
+      COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.appointment_id=a.id),0) AS paid_total, s.duration
       FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id
       ORDER BY a.date DESC, a.time DESC`));
     setExpenses(db.getAllSync<Expense>("SELECT * FROM expenses ORDER BY date DESC, id DESC"));
@@ -1003,10 +1003,11 @@ function AppointmentCard({item,onSms,onPayment,onEdit,onDelete}:{item:Appointmen
   const paid=Math.max(0,Number(item.paid_total)||0);
   const hasPrice=total>0;
   const balance=hasPrice?Math.max(0,total-paid):0;
+  const isSettled=(hasPrice && paid>=total) || (!hasPrice && paid>0);
   const paymentStatus=hasPrice
-    ? (balance>0?"مانده بدهی: "+money(balance):"تسویه کامل")
-    : (paid>0?"دریافت ثبت شده؛ مبلغ خدمت تعریف نشده":"مبلغ خدمت ثبت نشده");
-  const paymentStatusStyle=hasPrice&&paid>=total?s.paidText:s.debtText;
+    ? (balance>0?"مانده بدهی: "+money(balance):"تسویه کامل • مانده: ۰ تومان")
+    : (paid>0?"دریافت ثبت شد • مانده: ۰ تومان":"مبلغ خدمت ثبت نشده");
+  const paymentStatusStyle=isSettled?s.paidText:s.debtText;
   return <View style={s.listCard}>
     <View style={s.cardRow}><Text style={s.cardTitle}>{item.customer_name}</Text><Text style={s.timeTag}>{item.time}</Text></View>
     <Text style={s.muted}>{item.service_title} • {weekdayFa(item.date)}، {jalaliDate(item.date)}</Text>
