@@ -472,9 +472,11 @@ export default function App() {
   function savePayment() {
     if (!paymentAppointment) return;
     const amount=Math.max(0,parseAmount(paymentAmount));
-    if (amount>0) db.runSync("INSERT INTO payments (appointment_id,amount,method,paid_at) VALUES (?,?,?,?)",paymentAppointment.id,amount,paymentMethod,new Date().toISOString());
     const completedAt=completedHour+":"+completedMinute;
-    db.runSync("UPDATE appointments SET completed_at=?, status=? WHERE id=?",completedAt,"انجام‌شده",paymentAppointment.id);
+    db.withTransactionSync(()=>{
+      if (amount>0) db.runSync("INSERT INTO payments (appointment_id,amount,method,paid_at) VALUES (?,?,?,?)",paymentAppointment.id,amount,paymentMethod,new Date().toISOString());
+      db.runSync("UPDATE appointments SET completed_at=?, status=? WHERE id=?",completedAt,"انجام‌شده",paymentAppointment.id);
+    });
     setModal(null); setPaymentAppointment(null); refresh();
     Alert.alert("ثبت شد",amount>0?"دریافتی مشتری ثبت شد. مانده بدهی به‌روزرسانی شد.":"اتمام کار ثبت شد؛ مبلغ پرداخت‌نشده در فهرست بدهکاران باقی ماند.");
   }
@@ -996,7 +998,29 @@ function Section({title,children}:{title:string;children:React.ReactNode}) { ret
 function Quick({title,icon,onPress}:{title:string;icon:string;onPress:()=>void}) { return <TouchableOpacity style={s.quick} onPress={onPress}><Text style={s.quickIcon}>{icon}</Text><Text style={s.quickTitle}>{title}</Text></TouchableOpacity>; }
 function Empty({text}:{text:string}) { return <View style={s.empty}><Text style={s.muted}>{text}</Text></View>; }
 function Field({label,value,onChange,placeholder,keyboard}:{label:string;value:string;onChange:(v:string)=>void;placeholder:string;keyboard?:"numeric"|"phone-pad"|"decimal-pad"}) { return <View style={s.field}><Text style={s.fieldLabel}>{label}</Text><TextInput style={s.input} value={value} onChangeText={onChange} placeholder={placeholder} keyboardType={keyboard||"default"} placeholderTextColor="#A79BAF"/></View>; }
-function AppointmentCard({item,onSms,onPayment,onEdit,onDelete}:{item:Appointment;onSms:()=>void;onPayment:()=>void;onEdit:()=>void;onDelete:()=>void}) { const balance=Math.max(0,(item.price||0)-(item.paid_total||0)); return <View style={s.listCard}><View style={s.cardRow}><Text style={s.cardTitle}>{item.customer_name}</Text><Text style={s.timeTag}>{item.time}</Text></View><Text style={s.muted}>{item.service_title} • {weekdayFa(item.date)}، {jalaliDate(item.date)}</Text><Text style={s.muted}>مبلغ خدمت: {money(item.price||0)} • {item.phone}</Text><Text style={s.muted}>اتمام کار: {item.completed_at||"ثبت نشده"} • دریافتی: {money(item.paid_total||0)}</Text><Text style={balance>0||!((item.price||0)>0&&(item.paid_total||0)>=(item.price||0))?s.debtText:s.paidText}>{balance>0?"مانده بدهی: "+money(balance):((item.price||0)>0&&(item.paid_total||0)>=(item.price||0)?"تسویه کامل":"پرداخت‌نشده")}</Text><View style={s.cardActions}><TouchableOpacity style={s.smsButton} onPress={onSms}><Text style={s.smsText}>ارسال پیامک</Text></TouchableOpacity><TouchableOpacity style={s.paymentButton} onPress={onPayment}><Text style={s.paymentText}>ثبت اتمام / دریافت</Text></TouchableOpacity><TouchableOpacity style={s.editButton} onPress={onEdit}><Text style={s.paymentText}>ویرایش نوبت</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={onDelete}><Text style={s.deleteText}>حذف نوبت</Text></TouchableOpacity></View></View>; }
+function AppointmentCard({item,onSms,onPayment,onEdit,onDelete}:{item:Appointment;onSms:()=>void;onPayment:()=>void;onEdit:()=>void;onDelete:()=>void}) {
+  const total=Math.max(0,Number(item.price)||0);
+  const paid=Math.max(0,Number(item.paid_total)||0);
+  const hasPrice=total>0;
+  const balance=hasPrice?Math.max(0,total-paid):0;
+  const paymentStatus=hasPrice
+    ? (balance>0?"مانده بدهی: "+money(balance):"تسویه کامل")
+    : (paid>0?"دریافت ثبت شده؛ مبلغ خدمت تعریف نشده":"مبلغ خدمت ثبت نشده");
+  const paymentStatusStyle=hasPrice&&paid>=total?s.paidText:s.debtText;
+  return <View style={s.listCard}>
+    <View style={s.cardRow}><Text style={s.cardTitle}>{item.customer_name}</Text><Text style={s.timeTag}>{item.time}</Text></View>
+    <Text style={s.muted}>{item.service_title} • {weekdayFa(item.date)}، {jalaliDate(item.date)}</Text>
+    <Text style={s.muted}>مبلغ خدمت: {hasPrice?money(total):"ثبت نشده"} • تلفن: {item.phone||"ثبت نشده"}</Text>
+    <Text style={s.muted}>اتمام کار: {item.completed_at||"ثبت نشده"} • دریافتی: {money(paid)}</Text>
+    <Text style={paymentStatusStyle}>{paymentStatus}</Text>
+    <View style={s.cardActions}>
+      <TouchableOpacity style={s.smsButton} onPress={onSms}><Text style={s.smsText}>ارسال پیامک</Text></TouchableOpacity>
+      <TouchableOpacity style={s.paymentButton} onPress={onPayment}><Text style={s.paymentText}>ثبت اتمام / دریافت</Text></TouchableOpacity>
+      <TouchableOpacity style={s.editButton} onPress={onEdit}><Text style={s.paymentText}>ویرایش نوبت</Text></TouchableOpacity>
+      <TouchableOpacity style={s.deleteButton} onPress={onDelete}><Text style={s.deleteText}>حذف نوبت</Text></TouchableOpacity>
+    </View>
+  </View>;
+}
 
 const s = StyleSheet.create({
   safe:{flex:1,backgroundColor:BG}, center:{flex:1,alignItems:"center",justifyContent:"center",backgroundColor:BG}, brand:{color:PURPLE,fontSize:18,fontWeight:"800"},
