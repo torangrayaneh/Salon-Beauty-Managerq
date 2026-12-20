@@ -69,6 +69,7 @@ const BG = "#F0EAF6";
 const LEGACY_ED25519_PUBLIC_KEY = "nUBJKOxHxuZJrHjlGvy/tt3UmcrA+A3NHSRzUmTg478=";
 const LICENSE_RSA_PUBLIC_KEY_B64 = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAv6aFuZXVqr/pNEzU8iBms0e3DomGjE3HR/S1vRZoHmmmdANqbwi4AzmQ2JNtpSj/3XKimxFTIeMMBcj+5tfP51pWqdseStfjyhz55QKtnvcGSKtLHKmgswLQV8DwOtL5xEDF1/3y9a3fS6iEnbosK8GZMryyhyAx4asyq5Gn5xRIf5ovekl0U8lAkbSwpra8AELmyv6QGBNa1TDEtBSNoq4CVPTqdE2dqe6BCPjhmQvtwdrL/l7xuZdOgWquNTs390irPfnSQOgDGKaD2EeMrAlChB2d5/HoBHNmXN+gAXBg9+b+qJG2z+pVXRA0KrbiehK7IAEKIMu9Bb625WIdcMOcH8VQJrNTZMVFPB84YGj/YEOpQLUrTTJkbSkZJTg0E/ZWs7mWlAf4nn48p9YoPxj6MZu/HOUbSoT11ZRsDMnWw2mu5CjleyJJt2PXksJuwbR/7y0cqyDav5/ag2QJLpMyHi8SspXGJMU/RbxiW1IdATRaLxHjevgung1hk8mbAgMBAAE=";
 const TRIAL_LENGTH_MS = 10 * 24 * 60 * 60 * 1000;
+const DEFAULT_SMS_TEMPLATE = "مشتری گرامی {نام_مشتری}، نوبت شما در سالن {نام_سالن} در تاریخ {تاریخ} ({روز}) ساعت {ساعت} برای خدمت {خدمت} ثبت شده است. منتظر دیدار شما هستیم.";
 function verifySalonLicense(code: string, deviceId: string, phone: string) {
   try {
     const normalized=(v:string)=>v.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^0-9]/g,"");
@@ -202,6 +203,9 @@ export default function App() {
   const [salonInfoShareType, setSalonInfoShareType] = useState<"card"|"location"|null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   const [remindersEnabled, setRemindersEnabled] = useState(true);
+  const [smsTemplate, setSmsTemplate] = useState(DEFAULT_SMS_TEMPLATE);
+  const [smsTemplateDraft, setSmsTemplateDraft] = useState(DEFAULT_SMS_TEMPLATE);
+  const [smsTemplateOpen, setSmsTemplateOpen] = useState(false);
   const [reminderOffsets, setReminderOffsets] = useState<number[]>([1440,120,30]);
   const [reminderSettingsOpen, setReminderSettingsOpen] = useState(false);
   const [smsConfirmAppointment, setSmsConfirmAppointment] = useState<Appointment|null>(null);
@@ -298,6 +302,9 @@ export default function App() {
       setSalonAccountName(savedSalonAccountName || "");
       setSalonMapLink(savedSalonMapLink || "");
       setRemindersEnabled(savedReminders !== "false");
+      const savedSmsTemplate=await SecureStore.getItemAsync("salon_sms_template");
+      setSmsTemplate(savedSmsTemplate || DEFAULT_SMS_TEMPLATE);
+      setSmsTemplateDraft(savedSmsTemplate || DEFAULT_SMS_TEMPLATE);
       try { const parsed=JSON.parse(savedReminderOffsets||"[1440,120,30]"); setReminderOffsets(Array.isArray(parsed)?parsed.filter((v:number)=>[1440,120,30].includes(v)):[1440,120,30]); } catch { setReminderOffsets([1440,120,30]); }
       setActivationPhone(savedLicensePhone || savedSalonPhone || "");
       const stableDeviceId=savedDevice || await Application.getAndroidId() || await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, String(Date.now())+"-"+String(Math.random())+"-"+Platform.OS);
