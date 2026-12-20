@@ -802,12 +802,13 @@ export default function App() {
       if(modal){setModal(null);return true;}
       if(drawerOpen){setDrawerOpen(false);return true;}
       if(reminderSettingsOpen){setReminderSettingsOpen(false);return true;}
+      if(smsTemplateOpen){setSmsTemplateOpen(false);return true;}
       if(smsConfirmAppointment){setSmsConfirmAppointment(null);return true;}
       if(tab!=="home"){backToPreviousTab();return true;}
       return false;
     });
     return ()=>subscription.remove();
-  },[tab,modal,drawerOpen,reminderSettingsOpen,smsConfirmAppointment]);
+  },[tab,modal,drawerOpen,reminderSettingsOpen,smsTemplateOpen,smsConfirmAppointment]);
 
 
 
@@ -883,7 +884,7 @@ export default function App() {
             <Switch value={remindersEnabled} onValueChange={updateReminderPreference} trackColor={{false:"#D8D0DE",true:"#B99AD4"}} thumbColor={remindersEnabled?PURPLE:"#F5F2F7"}/>
           </View>
           <Text style={s.muted}>یادآوری با اعلان گوشی در زمان‌های انتخابی شما.</Text>
-          <View style={s.cardActions}><TouchableOpacity style={s.editButton} onPress={()=>setReminderSettingsOpen(true)}><Text style={s.paymentText}>تنظیم زمان‌های یادآوری</Text></TouchableOpacity></View>
+          <View style={s.cardActions}><TouchableOpacity style={s.editButton} onPress={()=>setReminderSettingsOpen(true)}><Text style={s.paymentText}>تنظیم زمان‌های یادآوری</Text></TouchableOpacity><TouchableOpacity style={s.editButton} onPress={()=>{setSmsTemplateDraft(smsTemplate);setSmsTemplateOpen(true);}}><Text style={s.paymentText}>ویرایش متن پیامک</Text></TouchableOpacity></View>
           <Text style={s.hint}>زمان‌های فعال: {reminderOffsets.map(v=>v===1440?"۲۴ ساعت":v===120?"۲ ساعت":"۳۰ دقیقه").join("، ")||"هیچ‌کدام"}</Text>
           <Text style={s.hint}>با لمس اعلان، متن پیامک مشتری در برنامه پیامک آماده می‌شود؛ ارسال نهایی با تأیید شما انجام می‌شود. ارسال خودکار پیامک بدون لمس، به پنل پیامکی و اتصال سرور نیاز دارد.</Text>
         </View>
@@ -1013,6 +1014,21 @@ export default function App() {
           <TouchableOpacity onPress={()=>setSalonInfoShareType(null)} style={{marginTop:10,padding:14,borderRadius:14,backgroundColor:"rgba(107,63,160,0.12)",alignItems:"center"}}><Text style={{color:PURPLE,fontWeight:"900"}}>انصراف</Text></TouchableOpacity>
         </View>
       </View>
+    </Modal>
+    <Modal visible={smsTemplateOpen} transparent animationType="fade" onRequestClose={()=>setSmsTemplateOpen(false)}>
+      <KeyboardAvoidingView behavior={Platform.OS==="ios"?"padding":"height"} style={{flex:1,backgroundColor:"rgba(25,15,35,0.58)",justifyContent:"center",padding:18}}>
+        <View style={{backgroundColor:"rgba(255,255,255,0.97)",borderRadius:26,padding:20,borderWidth:1,borderColor:"#FFFFFF",maxHeight:"88%"}}>
+          <Text style={{fontSize:19,fontWeight:"900",color:INK,textAlign:"right",marginBottom:8}}>ویرایش متن پیامک</Text>
+          <Text style={{fontSize:12,color:MUTED,textAlign:"right",lineHeight:22,marginBottom:10}}>متن دلخواه خود را بنویسید. عبارت‌های زیر هنگام ارسال با اطلاعات نوبت جایگزین می‌شوند:</Text>
+          <Text style={{fontSize:11,color:PURPLE,textAlign:"right",lineHeight:22,marginBottom:10}}>{"{نام_مشتری}  {نام_سالن}  {تاریخ}  {روز}  {ساعت}  {خدمت}"}</Text>
+          <TextInput multiline value={smsTemplateDraft} onChangeText={setSmsTemplateDraft} textAlignVertical="top" placeholder="متن پیامک را وارد کنید..." placeholderTextColor="#A79BAF" style={{minHeight:150,maxHeight:260,backgroundColor:"#FCFAFF",borderRadius:14,padding:13,textAlign:"right",color:INK,borderWidth:1,borderColor:"#E1D7EA",fontSize:14,lineHeight:24}} />
+          <Text style={{fontSize:11,color:MUTED,textAlign:"right",marginTop:8}}>این متن برای پیام تأیید نوبت و یادآور پیامکی استفاده می‌شود.</Text>
+          <View style={{flexDirection:"row",gap:10,marginTop:16}}>
+            <TouchableOpacity style={{flex:1,padding:13,borderRadius:13,backgroundColor:"#EAE4EF",alignItems:"center"}} onPress={()=>setSmsTemplateOpen(false)}><Text style={{color:INK,fontWeight:"800"}}>انصراف</Text></TouchableOpacity>
+            <TouchableOpacity style={{flex:1,padding:13,borderRadius:13,backgroundColor:PURPLE,alignItems:"center"}} onPress={saveSmsTemplate}><Text style={{color:"#FFF",fontWeight:"900"}}>ذخیره متن</Text></TouchableOpacity>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
     </Modal>
     <Modal visible={reminderSettingsOpen} transparent animationType="fade" onRequestClose={()=>setReminderSettingsOpen(false)}>
       <View style={{flex:1,backgroundColor:"rgba(25,15,35,0.58)",justifyContent:"center",padding:22}}><View style={{backgroundColor:"rgba(255,255,255,0.95)",borderRadius:28,padding:22,borderWidth:1,borderColor:"rgba(255,255,255,0.95)",shadowColor:"#281637",shadowOpacity:0.22,shadowRadius:24,elevation:16}}>
