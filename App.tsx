@@ -512,7 +512,7 @@ export default function App() {
     db.runSync("DELETE FROM appointment_reminders WHERE appointment_id=?",appointmentId);
   }
 
-  async function scheduleAppointmentReminders(a: Appointment, offsets: number[] = reminderOffsets) {
+  async function scheduleAppointmentReminders(a: Appointment, offsets: number[] = reminderOffsets, template: string = smsTemplate) {
     await cancelAppointmentReminders(a.id);
     if(!remindersEnabled || a.status==="لغو" || a.status==="انجام‌شده") return;
     let permission=await Notifications.getPermissionsAsync();
@@ -528,7 +528,7 @@ export default function App() {
       });
     }
     const appointmentAt=new Date(a.date+"T"+a.time+":00");
-    const smsBody=buildSmsMessage(a);
+    const smsBody=buildSmsMessage(a,template);
     for(const minutesBefore of offsets) {
       const fireAt=new Date(appointmentAt.getTime()-minutesBefore*60*1000);
       if(fireAt.getTime()<=Date.now()) continue;
@@ -563,7 +563,7 @@ export default function App() {
     for(const appointment of appointments.filter(a=>a.status!=="لغو"&&a.status!=="انجام‌شده")) await scheduleAppointmentReminders(appointment,next);
   }
 
-  function buildSmsMessage(a: Appointment) {
+  function buildSmsMessage(a: Appointment, template: string = smsTemplate) {
     const values:Record<string,string>={
       "{نام_مشتری}":a.customer_name||"مشتری",
       "{نام_سالن}":salonName||"زیبایی",
@@ -572,7 +572,7 @@ export default function App() {
       "{ساعت}":a.time,
       "{خدمت}":a.service_title||"ثبت‌شده"
     };
-    return Object.entries(values).reduce((message,[token,value])=>message.split(token).join(value),smsTemplate);
+    return Object.entries(values).reduce((message,[token,value])=>message.split(token).join(value),template);
   }
 
   async function saveSmsTemplate() {
@@ -582,7 +582,7 @@ export default function App() {
       await SecureStore.setItemAsync("salon_sms_template",value);
       setSmsTemplate(value);
       setSmsTemplateOpen(false);
-      for(const appointment of appointments.filter(a=>a.status!=="لغو"&&a.status!=="انجام‌شده")) await scheduleAppointmentReminders(appointment);
+      for(const appointment of appointments.filter(a=>a.status!=="لغو"&&a.status!=="انجام‌شده")) await scheduleAppointmentReminders(appointment,reminderOffsets,value);
       Alert.alert("ذخیره شد","متن دلخواه پیامک ذخیره شد و یادآورهای آینده به‌روزرسانی شدند.");
     } catch(e) { Alert.alert("خطا در ذخیره متن پیامک",String(e)); }
   }
