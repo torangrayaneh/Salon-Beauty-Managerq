@@ -528,7 +528,7 @@ export default function App() {
       });
     }
     const appointmentAt=new Date(a.date+"T"+a.time+":00");
-    const smsBody=`مشتری گرامی ${a.customer_name||"عزیز"}، یادآوری نوبت شما در سالن ${salonName||"زیبایی"} در تاریخ ${jalaliDate(a.date)} ساعت ${a.time} برای خدمت ${a.service_title||"ثبت‌شده"} است. منتظر دیدار شما هستیم.`;
+    const smsBody=buildSmsMessage(a);
     for(const minutesBefore of offsets) {
       const fireAt=new Date(appointmentAt.getTime()-minutesBefore*60*1000);
       if(fireAt.getTime()<=Date.now()) continue;
@@ -563,9 +563,33 @@ export default function App() {
     for(const appointment of appointments.filter(a=>a.status!=="لغو"&&a.status!=="انجام‌شده")) await scheduleAppointmentReminders(appointment,next);
   }
 
+  function buildSmsMessage(a: Appointment) {
+    const values:Record<string,string>={
+      "{نام_مشتری}":a.customer_name||"مشتری",
+      "{نام_سالن}":salonName||"زیبایی",
+      "{تاریخ}":jalaliDate(a.date,{day:"numeric",month:"long",year:"numeric"}),
+      "{روز}":weekdayFa(a.date),
+      "{ساعت}":a.time,
+      "{خدمت}":a.service_title||"ثبت‌شده"
+    };
+    return Object.entries(values).reduce((message,[token,value])=>message.split(token).join(value),smsTemplate);
+  }
+
+  async function saveSmsTemplate() {
+    if(!smsTemplateDraft.trim()) return Alert.alert("متن پیامک خالی است","لطفاً متن پیامک را وارد کنید.");
+    try {
+      const value=smsTemplateDraft.trim();
+      await SecureStore.setItemAsync("salon_sms_template",value);
+      setSmsTemplate(value);
+      setSmsTemplateOpen(false);
+      for(const appointment of appointments.filter(a=>a.status!=="لغو"&&a.status!=="انجام‌شده")) await scheduleAppointmentReminders(appointment);
+      Alert.alert("ذخیره شد","متن دلخواه پیامک ذخیره شد و یادآورهای آینده به‌روزرسانی شدند.");
+    } catch(e) { Alert.alert("خطا در ذخیره متن پیامک",String(e)); }
+  }
+
   async function sendReminder(a: Appointment) {
     if (!a.phone) return;
-    const message = `مشتری گرامی ${a.customer_name}، نوبت شما در سالن ${salonName || "زیبایی"} در تاریخ ${jalaliDate(a.date,{day:"numeric",month:"long",year:"numeric"})} (${weekdayFa(a.date)}) ساعت ${a.time} برای خدمت ${a.service_title} ثبت شده است. منتظر دیدار شما هستیم.`;
+    const message = buildSmsMessage(a);
     const available = await SMS.isAvailableAsync();
     if (!available) return Alert.alert("پیامک در دسترس نیست", "امکان ارسال پیامک روی این دستگاه فراهم نیست.");
     const result = await SMS.sendSMSAsync([a.phone], message);
