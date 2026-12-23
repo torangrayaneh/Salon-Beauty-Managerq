@@ -551,24 +551,21 @@ export default function App() {
     const rows=db.getAllSync<{notification_id:string}>("SELECT notification_id FROM customer_birthday_reminders WHERE customer_id=?",customer.id);
     for(const row of rows){try{await Notifications.cancelScheduledNotificationAsync(row.notification_id);}catch{}}
     db.runSync("DELETE FROM customer_birthday_reminders WHERE customer_id=?",customer.id);
-    if(!customer.birthday){try{await BirthdaySms.cancelBirthday(String(customer.id));}catch{}return;}
+    try{await BirthdaySms.cancelBirthday(String(customer.id));}catch{}
+    if(!customer.birthday) return;
     const normalized=customer.birthday.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
     const parts=normalized.split(/[\\/.-]/).map(Number);
     if(parts.length!==3||!parts[1]||!parts[2]) return;
     const nextISO=nextJalaliBirthdayISO(parts[1],parts[2]);
     if(!nextISO) return;
-    let permission=await Notifications.getPermissionsAsync();if(!permission.granted)permission=await Notifications.requestPermissionsAsync();
-    if(permission.granted){
-      if(Platform.OS==="android") await Notifications.setNotificationChannelAsync("birthday-reminders",{name:"یادآور تولد مشتریان",importance:Notifications.AndroidImportance.HIGH,vibrationPattern:[0,250,150,250],lightColor:"#6B3FA0"});
-      const birthdayAt=new Date(nextISO+"T09:00:00");
-      const beforeAt=new Date(birthdayAt.getTime()-86400000);
-      const schedules=[{at:beforeAt,title:"یادآوری تولد مشتری",body:"فردا تولد "+customer.name+" است؛ برای تبریک آماده شوید."},{at:birthdayAt,title:"امروز تولد مشتری است",body:"امروز تولد "+customer.name+" است."+(customer.birthday_sms_enabled?" پیامک تبریک خودکار برنامه‌ریزی شده است.":"")}];
-      for(const item of schedules){if(item.at.getTime()<=Date.now())continue;const id=await Notifications.scheduleNotificationAsync({content:{title:item.title,body:item.body,data:{type:"birthday-reminder",customerId:customer.id}},trigger:{type:Notifications.SchedulableTriggerInputTypes.DATE,date:item.at,channelId:"birthday-reminders"}});db.runSync("INSERT INTO customer_birthday_reminders (customer_id,notification_id) VALUES (?,?)",customer.id,id);}
+    const birthdayAt=new Date(nextISO+"T09:00:00");
+    let permission=await Notifications.getPermissionsAsync();
+    if(!permission.granted) permission=await Notifications.requestPermissionsAsync();
+    await BirthdaySms.scheduleBirthdayReminder(String(customer.id),customer.name,parts[1],parts[2],birthdayAt.getTime());
+    if(customer.birthday_sms_enabled&&customer.phone?.trim()&&BirthdaySms.hasSmsPermission()){
+      const message=customer.name+" عزیز، تولدت مبارک 🌷\\nبا آرزوی بهترین‌ها\\n"+(salonName||"مدیریت سالن");
+      await BirthdaySms.scheduleBirthday(String(customer.id),customer.name,customer.phone.trim(),message,parts[1],parts[2],birthdayAt.getTime());
     }
-    if(customer.birthday_sms_enabled&&customer.phone?.trim()){
-      if(BirthdaySms.hasSmsPermission()){const message=customer.name+" عزیز، تولدت مبارک 🌷\\nبا آرزوی بهترین‌ها\\n"+(salonName||"مدیریت سالن");await BirthdaySms.scheduleBirthday(String(customer.id),customer.phone.trim(),message,parts[1],parts[2],new Date(nextISO+"T09:00:00").getTime());}
-      else {try{await BirthdaySms.cancelBirthday(String(customer.id));}catch{}}
-    } else {try{await BirthdaySms.cancelBirthday(String(customer.id));}catch{}}
   }
 
   async function cancelAppointmentReminders(appointmentId: number) {
