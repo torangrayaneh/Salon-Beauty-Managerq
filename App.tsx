@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert, BackHandler, Image, KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView, Switch,
-  StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View
+  StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View, PermissionsAndroid
 } from "react-native";
 import * as SQLite from "expo-sqlite";
 import * as Application from "expo-application";
@@ -16,10 +16,12 @@ import * as Sharing from "expo-sharing";
 import * as DocumentPicker from "expo-document-picker";
 import CryptoJS from "crypto-js";
 import * as Notifications from "expo-notifications";
+import * as Contacts from "expo-contacts";
+import BirthdaySms from "nobtik-birthday-sms";
 import { SvgXml } from "react-native-svg";
 import { getBankInfoWithCardNumber } from "ir-banks-info";
 
-type Customer = { id: number; name: string; phone: string; note: string };
+type Customer = { id: number; name: string; phone: string; note: string; birthday?: string; birthday_sms_enabled?: number };
 type Service = { id: number; title: string; price: number; duration: number };
 type Appointment = { id: number; customer_id: number; service_id: number; date: string; time: string; status: string; customer_name?: string; phone?: string; service_title?: string; price?: number; paid_total?: number; completed_at?: string; duration?: number };
 type Expense = { id: number; title: string; amount: number; date: string; note: string };
@@ -171,6 +173,15 @@ const jalaliToGregorianISO = (input: string): string | null => {
   }
   return null;
 };
+const nextJalaliBirthdayISO = (month: number, day: number): string | null => {
+  const today=localISO(new Date());
+  const parts=new Intl.DateTimeFormat("en-US-u-ca-persian-nu-latn",{year:"numeric",month:"numeric",day:"numeric",timeZone:"UTC"}).formatToParts(new Date(today+"T00:00:00Z"));
+  const year=Number(parts.find(p=>p.type==="year")?.value);
+  const make=(jy:number)=>{for(let candidateDay=day;candidateDay>=1;candidateDay--){const iso=jalaliToGregorianISO(jy+"/"+month+"/"+candidateDay);if(iso)return iso;}return null;};
+  let candidate=make(year);
+  if(!candidate||candidate<today) candidate=make(year+1);
+  return candidate;
+};
 const weekdayFa = (iso: string) => {
   const [y,m,d]=iso.split("-").map(Number);
   return new Date(y,m-1,d).toLocaleDateString("fa-IR",{weekday:"long"});
@@ -237,6 +248,10 @@ export default function App() {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [note, setNote] = useState("");
+  const [birthday, setBirthday] = useState("");
+  const [birthdayAutoSms, setBirthdayAutoSms] = useState(false);
+  const [contactPickerOpen, setContactPickerOpen] = useState(false);
+  const [phoneContacts, setPhoneContacts] = useState<Array<{id?:string;name:string;phoneNumbers?:Array<{number?:string}>}>>([]);
   const [serviceTitle, setServiceTitle] = useState("");
   const [price, setPrice] = useState("");
   const [duration, setDuration] = useState("60");
@@ -261,7 +276,8 @@ export default function App() {
     (async () => {
       db.execSync(`
         PRAGMA journal_mode = WAL;
-        CREATE TABLE IF NOT EXISTS customers (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT NOT NULL, note TEXT DEFAULT '');
+        CREATE TABLE IF NOT EXISTS customers (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT NOT NULL, note TEXT DEFAULT '', birthday TEXT DEFAULT '', birthday_sms_enabled INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS customer_birthday_reminders (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, notification_id TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS services (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, price INTEGER NOT NULL, duration INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS appointments (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, service_id INTEGER NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, status TEXT DEFAULT 'ثبت‌شده');
         CREATE TABLE IF NOT EXISTS payments (id INTEGER PRIMARY KEY AUTOINCREMENT, appointment_id INTEGER NOT NULL, amount INTEGER NOT NULL, method TEXT NOT NULL, paid_at TEXT NOT NULL);
@@ -269,7 +285,10 @@ export default function App() {
         CREATE TABLE IF NOT EXISTS expense_categories (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL COLLATE NOCASE UNIQUE);
         CREATE TABLE IF NOT EXISTS appointment_reminders (id INTEGER PRIMARY KEY AUTOINCREMENT, appointment_id INTEGER NOT NULL, notification_id TEXT NOT NULL, minutes_before INTEGER NOT NULL);
       `);
-      const appointmentColumns = db.getAllSync<{name:string}>("PRAGMA table_info(appointments)");
+      const customerColumns = db.getAllSync<{name:string}>("PRAGMA table_info(customers)");
+       if (!customerColumns.some(col=>col.name==="birthday")) db.execSync("ALTER TABLE customers ADD COLUMN birthday TEXT DEFAULT ''");
+       if (!customerColumns.some(col=>col.name==="birthday_sms_enabled")) db.execSync("ALTER TABLE customers ADD COLUMN birthday_sms_enabled INTEGER DEFAULT 0");
+       const appointmentColumns = db.getAllSync<{name:string}>("PRAGMA table_info(appointments)");
       if (!appointmentColumns.some(col=>col.name==="completed_at")) db.execSync("ALTER TABLE appointments ADD COLUMN completed_at TEXT DEFAULT ''");
       DEFAULT_EXPENSE_TITLES.forEach(title=>db.runSync("INSERT OR IGNORE INTO expense_categories (title) VALUES (?)",title));
       const serviceCount = db.getFirstSync<{count:number}>("SELECT COUNT(*) AS count FROM services");
@@ -324,6 +343,8 @@ export default function App() {
       await SecureStore.setItemAsync("salon_trial_last_seen",String(Math.max(now,lastSeen)));
       if(savedLicense && verifySalonLicense(savedLicense,stableDeviceId,savedLicensePhone||savedSalonPhone||"")) setActivated(true);
       await refresh();
+      const birthdayCustomers=db.getAllSync<Customer>("SELECT * FROM customers WHERE birthday IS NOT NULL AND birthday != ''");
+      for(const customer of birthdayCustomers) await scheduleCustomerBirthday(customer);
       setReady(true);
       if (saved) await biometric();
     })().catch(e => Alert.alert("خطا", String(e)));
