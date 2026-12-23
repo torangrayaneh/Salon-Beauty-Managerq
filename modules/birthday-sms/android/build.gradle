@@ -1,0 +1,12 @@
+apply plugin: 'com.android.library'
+apply plugin: 'expo-module-gradle-plugin'
+
+group = 'expo.modules.birthdaySms'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.birthdaySms"
+  defaultConfig {
+    minSdkVersion 24
+  }
+}
