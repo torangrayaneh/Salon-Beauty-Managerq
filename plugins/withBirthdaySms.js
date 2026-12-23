@@ -18,6 +18,7 @@ module.exports = function withBirthdaySms(config) {
     app.receiver = app.receiver || [];
     const receivers = [
       { name: "expo.modules.birthdaySms.BirthdaySmsReceiver", exported: "false" },
+      { name: "expo.modules.birthdaySms.BirthdayReminderReceiver", exported: "false" },
       { name: "expo.modules.birthdaySms.BirthdaySmsBootReceiver", exported: "false", boot: true }
     ];
     for (const receiver of receivers) {
