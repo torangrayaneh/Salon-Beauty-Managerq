@@ -1,7 +1,6 @@
 package expo.modules.birthdaySms
 
 import android.Manifest
-import android.app.BroadcastReceiver
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -48,7 +47,7 @@ class BirthdayReminderReceiver : BroadcastReceiver() {
     if (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
       val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
       val contentIntent = launch?.let { PendingIntent.getActivity(context, id.hashCode(), it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE) }
-      val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, channelId) else @Suppress("DEPRECATION") Notification.Builder(context)
+      val builder = notificationBuilder(context, channelId)
       builder.setSmallIcon(android.R.drawable.ic_dialog_info)
         .setContentTitle("یادآوری تولد مشتری")
         .setContentText("فردا تولد " + name + " است؛ برای تبریک آماده شوید.")
@@ -76,6 +75,9 @@ class BirthdaySmsBootReceiver : BroadcastReceiver() {
     }
   }
 }
+
+@Suppress("DEPRECATION")
+private fun notificationBuilder(context: Context, channelId: String): Notification.Builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, channelId) else Notification.Builder(context)
 
 @Suppress("DEPRECATION")
 private fun smsManager(context: Context): SmsManager =
