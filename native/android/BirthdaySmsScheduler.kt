@@ -21,6 +21,11 @@ object BirthdaySmsScheduler {
 
   fun cancel(context: Context, id: String) {
     val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val ids = prefs.all.keys.filter { it.startsWith("phone_" + id + "_") }.map { it.removePrefix("phone_") }
+    for (scheduleId in ids) cancelOne(context, prefs, scheduleId)
+  }
+
+  fun cancelOne(context: Context, prefs: android.content.SharedPreferences, id: String) {
     val intent = Intent(context, BirthdaySmsReceiver::class.java).apply {
       data = Uri.parse("nobtik://birthday-sms/" + id)
     }
@@ -53,20 +58,13 @@ object BirthdaySmsScheduler {
       val id = key.removePrefix("phone_")
       val phone = prefs.getString("phone_" + id, null) ?: continue
       val message = prefs.getString("message_" + id, null) ?: continue
-      var timestamp = prefs.getLong("time_" + id, 0L)
+      val timestamp = prefs.getLong("time_" + id, 0L)
       if (timestamp <= System.currentTimeMillis()) {
-        val calendar = Calendar.getInstance().apply { timeInMillis = timestamp }
-        while (calendar.timeInMillis <= System.currentTimeMillis()) calendar.add(Calendar.YEAR, 1)
-        timestamp = calendar.timeInMillis
-        prefs.edit().putLong("time_" + id, timestamp).apply()
+        cancelOne(context, prefs, id)
+      } else {
+        setAlarm(context, id, phone, message, timestamp)
       }
-      setAlarm(context, id, phone, message, timestamp)
     }
   }
 
-  fun scheduleNextYear(context: Context, id: String, phone: String, message: String, previousTime: Long) {
-    val calendar = Calendar.getInstance().apply { timeInMillis = previousTime; add(Calendar.YEAR, 1) }
-    while (calendar.timeInMillis <= System.currentTimeMillis()) calendar.add(Calendar.YEAR, 1)
-    schedule(context, id, phone, message, calendar.timeInMillis)
-  }
 }
