@@ -333,7 +333,7 @@ export default function App() {
       await SecureStore.setItemAsync("salon_trial_last_seen",String(Math.max(now,lastSeen)));
       if(savedLicense && verifySalonLicense(savedLicense,stableDeviceId,savedLicensePhone||savedSalonPhone||"")) setActivated(true);
       await refresh();
-      for(const customer of db.getAllSync<Customer>("SELECT * FROM customers WHERE birthday IS NOT NULL AND birthday<>''")) await scheduleBirthdayNotifications(customer.id,customer.name,customer.birthday||"",customer.phone||"");
+      for(const customer of db.getAllSync<Customer>("SELECT * FROM customers WHERE birthday IS NOT NULL AND birthday<>''")) await scheduleBirthdayNotifications(customer.id,customer.name,customer.birthday||"",customer.phone||"",false);
       setReady(true);
       if (saved) await biometric();
     })().catch(e => Alert.alert("خطا", String(e)));
@@ -383,40 +383,42 @@ export default function App() {
     if (result.success) setLocked(false);
   }
 
-  async function scheduleBirthdayNotifications(customerId:number, customerName:string, birthdayValue:string, phoneValue:string) {
+  async function scheduleBirthdayNotifications(customerId:number, customerName:string, birthdayValue:string, phoneValue:string, askSmsPermission=true) {
     const old=db.getAllSync<{notification_id:string}>("SELECT notification_id FROM customer_birthday_reminders WHERE customer_id=?",customerId);
     for(const item of old) { try { await Notifications.cancelScheduledNotificationAsync(item.notification_id); } catch {} }
     db.runSync("DELETE FROM customer_birthday_reminders WHERE customer_id=?",customerId);
     try { if(Platform.OS==="android" && NativeModules.BirthdaySms) await NativeModules.BirthdaySms.cancel(String(customerId)); } catch {}
     if(!birthdayValue.trim()) return;
-    let permission=await Notifications.getPermissionsAsync();
-    if(!permission.granted) permission=await Notifications.requestPermissionsAsync();
-    if(!permission.granted) return;
-    if(Platform.OS==="android") await Notifications.setNotificationChannelAsync("birthday-reminders",{name:"یادآور تولد مشتریان",importance:Notifications.AndroidImportance.HIGH,vibrationPattern:[0,250,150,250],lightColor:"#6B3FA0"});
-    const match=birthdayValue.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).match(/^\d{4}[\/.-](\d{1,2})[\/.-](\d{1,2})$/);
+    const match=birthdayValue.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).match(/^\d{4}[\/.-](\d{1,2})[\/.-](\d{1,2})$/);
     if(!match) return;
     const currentParts=new Intl.DateTimeFormat("en-US-u-ca-persian-nu-latn",{year:"numeric",timeZone:"UTC"}).formatToParts(new Date());
     const currentYear=Number(currentParts.find(p=>p.type==="year")?.value);
-    const ids:string[]=[];
-    let nextBirthdayAt:Date|null=null;
-    for(const jy of [currentYear,currentYear+1]) {
-      const birthdayIso=jalaliToGregorianISO(`${jy}/${match[1]}/${match[2]}`);
+    let notificationPermission=await Notifications.getPermissionsAsync();
+    if(!notificationPermission.granted && askSmsPermission) notificationPermission=await Notifications.requestPermissionsAsync();
+    if(notificationPermission.granted && Platform.OS==="android") await Notifications.setNotificationChannelAsync("birthday-reminders",{name:"یادآور تولد مشتریان",importance:Notifications.AndroidImportance.HIGH,vibrationPattern:[0,250,150,250],lightColor:"#6B3FA0"});
+    const notificationIds:string[]=[];
+    const smsDates:{year:number;date:Date}[]=[];
+    for(const jy of [currentYear,currentYear+1,currentYear+2,currentYear+3,currentYear+4]) {
+      const birthdayIso=jalaliToGregorianISO(String(jy)+"/"+match[1]+"/"+match[2]);
       if(!birthdayIso) continue;
       const [y,m,d]=birthdayIso.split("-").map(Number);
       const birthdayAt=new Date(y,m-1,d,9,0,0);
-      if(birthdayAt.getTime()>Date.now() && (!nextBirthdayAt || birthdayAt.getTime()<nextBirthdayAt.getTime())) nextBirthdayAt=birthdayAt;
-      const reminderAt=new Date(y,m-1,d-1,10,0,0);
-      if(reminderAt.getTime()>Date.now()) ids.push(await Notifications.scheduleNotificationAsync({content:{title:"یادآوری تولد مشتری",body:`فردا تولد ${customerName} است.`,data:{type:"customer-birthday",customerId}},trigger:{type:Notifications.SchedulableTriggerInputTypes.DATE,date:reminderAt,channelId:"birthday-reminders"}}));
-      if(birthdayAt.getTime()>Date.now()) ids.push(await Notifications.scheduleNotificationAsync({content:{title:"امروز تولد مشتری است",body:`امروز تولد ${customerName} است.`,data:{type:"customer-birthday",customerId}},trigger:{type:Notifications.SchedulableTriggerInputTypes.DATE,date:birthdayAt,channelId:"birthday-reminders"}}));
+      if(birthdayAt.getTime()>Date.now()) smsDates.push({year:jy,date:birthdayAt});
+      if(jy<=currentYear+1 && notificationPermission.granted) {
+        const reminderAt=new Date(y,m-1,d-1,10,0,0);
+        if(reminderAt.getTime()>Date.now()) notificationIds.push(await Notifications.scheduleNotificationAsync({content:{title:"یادآوری تولد مشتری",body:"فردا تولد "+customerName+" است.",data:{type:"customer-birthday",customerId}},trigger:{type:Notifications.SchedulableTriggerInputTypes.DATE,date:reminderAt,channelId:"birthday-reminders"}}));
+        if(birthdayAt.getTime()>Date.now()) notificationIds.push(await Notifications.scheduleNotificationAsync({content:{title:"امروز تولد مشتری است",body:"امروز تولد "+customerName+" است.",data:{type:"customer-birthday",customerId}},trigger:{type:Notifications.SchedulableTriggerInputTypes.DATE,date:birthdayAt,channelId:"birthday-reminders"}}));
+      }
     }
-    ids.forEach(id=>db.runSync("INSERT INTO customer_birthday_reminders (customer_id,notification_id) VALUES (?,?)",customerId,id));
-    if(phoneValue.trim() && nextBirthdayAt && Platform.OS==="android") {
-      if(!NativeModules.BirthdaySms) { Alert.alert("ارسال خودکار در دسترس نیست","ماژول پیامک اندروید در این ساخت نصب نشده است."); return; }
-      const smsPermission=await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.SEND_SMS,{title:"اجازه ارسال خودکار پیامک تولد",message:"برای ارسال خودکار پیام تبریک در روز تولد مشتری، اجازه ارسال پیامک لازم است. پس از صدور مجوز، پیامک در موعد مقرر بدون تأیید مجدد ارسال می‌شود.",buttonPositive:"اجازه می‌دهم",buttonNegative:"فعلاً نه"});
-      if(smsPermission==="granted") {
-        const greeting=`مشتری گرامی ${customerName}، تولدتان مبارک! با آرزوی روزهایی سرشار از شادی. با مهر، ${salonName||"نوبتیک"}`;
-        await NativeModules.BirthdaySms.schedule(String(customerId),phoneValue.trim(),greeting,nextBirthdayAt.getTime());
-      } else Alert.alert("ارسال خودکار فعال نشد","مجوز ارسال پیامک داده نشد؛ یادآوری تولد همچنان فعال است اما پیامک خودکار ارسال نخواهد شد.");
+    notificationIds.forEach(id=>db.runSync("INSERT INTO customer_birthday_reminders (customer_id,notification_id) VALUES (?,?)",customerId,id));
+    if(phoneValue.trim() && smsDates.length && Platform.OS==="android") {
+      if(!NativeModules.BirthdaySms) { if(askSmsPermission) Alert.alert("ارسال خودکار در دسترس نیست","ماژول پیامک اندروید در این ساخت نصب نشده است."); return; }
+      let smsPermission=await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.SEND_SMS);
+      if(!smsPermission && askSmsPermission) smsPermission=(await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.SEND_SMS,{title:"اجازه ارسال خودکار پیامک تولد",message:"برای ارسال خودکار پیام تبریک در روز تولد مشتری، اجازه ارسال پیامک لازم است. پس از صدور مجوز، پیامک در موعد مقرر بدون تأیید مجدد ارسال می‌شود.",buttonPositive:"اجازه می‌دهم",buttonNegative:"فعلاً نه"}))==="granted";
+      if(smsPermission) {
+        const greeting="مشتری گرامی "+customerName+"، تولدتان مبارک! با آرزوی روزهایی سرشار از شادی. با مهر، "+(salonName||"نوبتیک");
+        for(const item of smsDates) await NativeModules.BirthdaySms.schedule(String(customerId)+"_"+String(item.year),phoneValue.trim(),greeting,item.date.getTime());
+      } else if(askSmsPermission) Alert.alert("ارسال خودکار فعال نشد","مجوز ارسال پیامک داده نشد؛ یادآوری تولد همچنان فعال است اما پیامک خودکار ارسال نخواهد شد.");
     }
   }
 
