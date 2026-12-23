@@ -480,7 +480,7 @@ export default function App() {
     if (linked>0) return Alert.alert("امکان حذف نیست", "برای حفظ سوابق نوبت‌ها و پرداخت‌ها، ابتدا نوبت‌های مرتبط را تعیین تکلیف کنید. می‌توانید مشخصات مشتری را ویرایش کنید.");
     Alert.alert("حذف مشتری", "آیا از حذف «"+c.name+"» مطمئن هستید؟", [
       {text:"انصراف",style:"cancel"},
-      {text:"حذف",style:"destructive",onPress:()=>{db.runSync("DELETE FROM customers WHERE id=?",c.id);refresh();}}
+      {text:"حذف",style:"destructive",onPress:async()=>{const reminders=db.getAllSync<{notification_id:string}>("SELECT notification_id FROM customer_birthday_reminders WHERE customer_id=?",c.id);for(const item of reminders){try{await Notifications.cancelScheduledNotificationAsync(item.notification_id);}catch{}}try{if(Platform.OS==="android"&&NativeModules.BirthdaySms)await NativeModules.BirthdaySms.cancel(String(c.id));}catch{}db.runSync("DELETE FROM customer_birthday_reminders WHERE customer_id=?",c.id);db.runSync("DELETE FROM customers WHERE id=?",c.id);refresh();}}
     ]);
   }
   function deleteService(v: Service) {
