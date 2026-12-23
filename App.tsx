@@ -388,6 +388,10 @@ export default function App() {
     for(const item of old) { try { await Notifications.cancelScheduledNotificationAsync(item.notification_id); } catch {} }
     db.runSync("DELETE FROM customer_birthday_reminders WHERE customer_id=?",customerId);
     if(!birthdayValue.trim()) return;
+    let permission=await Notifications.getPermissionsAsync();
+    if(!permission.granted) permission=await Notifications.requestPermissionsAsync();
+    if(!permission.granted) return;
+    if(Platform.OS==="android") await Notifications.setNotificationChannelAsync("birthday-reminders",{name:"یادآور تولد مشتریان",importance:Notifications.AndroidImportance.HIGH,vibrationPattern:[0,250,150,250],lightColor:"#6B3FA0"});
     const match=birthdayValue.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).match(/^\d{4}[\/.-](\d{1,2})[\/.-](\d{1,2})$/);
     if(!match) return;
     const currentParts=new Intl.DateTimeFormat("en-US-u-ca-persian-nu-latn",{year:"numeric",timeZone:"UTC"}).formatToParts(new Date());
@@ -399,8 +403,8 @@ export default function App() {
       const [y,m,d]=birthdayIso.split("-").map(Number);
       const birthdayAt=new Date(y,m-1,d,9,0,0);
       const reminderAt=new Date(y,m-1,d-1,10,0,0);
-      if(reminderAt.getTime()>Date.now()) ids.push(await Notifications.scheduleNotificationAsync({content:{title:"یادآوری تولد مشتری",body:`فردا تولد ${customerName} است.`,data:{type:"customer-birthday",customerId}},trigger:{type:Notifications.SchedulableTriggerInputTypes.DATE,date:reminderAt}}));
-      if(birthdayAt.getTime()>Date.now()) ids.push(await Notifications.scheduleNotificationAsync({content:{title:"امروز تولد مشتری است",body:`امروز تولد ${customerName} است.`,data:{type:"customer-birthday",customerId}},trigger:{type:Notifications.SchedulableTriggerInputTypes.DATE,date:birthdayAt}}));
+      if(reminderAt.getTime()>Date.now()) ids.push(await Notifications.scheduleNotificationAsync({content:{title:"یادآوری تولد مشتری",body:`فردا تولد ${customerName} است.`,data:{type:"customer-birthday",customerId}},trigger:{type:Notifications.SchedulableTriggerInputTypes.DATE,date:reminderAt,channelId:"birthday-reminders"}}));
+      if(birthdayAt.getTime()>Date.now()) ids.push(await Notifications.scheduleNotificationAsync({content:{title:"امروز تولد مشتری است",body:`امروز تولد ${customerName} است.`,data:{type:"customer-birthday",customerId}},trigger:{type:Notifications.SchedulableTriggerInputTypes.DATE,date:birthdayAt,channelId:"birthday-reminders"}}));
     }
     ids.forEach(id=>db.runSync("INSERT INTO customer_birthday_reminders (customer_id,notification_id) VALUES (?,?)",customerId,id));
   }
