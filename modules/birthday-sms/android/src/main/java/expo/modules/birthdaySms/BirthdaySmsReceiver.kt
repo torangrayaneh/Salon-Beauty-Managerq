@@ -11,7 +11,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.telephony.SmsManager
 import android.os.Build
-import android.icu.util.PersianCalendar
+import com.ibm.icu.util.PersianCalendar
 import java.util.Calendar
 import java.util.TimeZone
 
