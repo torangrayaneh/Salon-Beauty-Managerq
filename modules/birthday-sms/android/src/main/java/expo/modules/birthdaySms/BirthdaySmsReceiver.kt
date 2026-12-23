@@ -28,9 +28,12 @@ class BirthdaySmsReceiver : BroadcastReceiver() {
       if (parts.size > 1) manager.sendMultipartTextMessage(phone, null, parts, null, null)
       else manager.sendTextMessage(phone, null, message, null, null)
     } catch (_: Exception) { return }
-    val next = nextPersianBirthday(prefs.getInt("month_$id", 1), prefs.getInt("day_$id", 1), System.currentTimeMillis())
+    val month = prefs.getInt("month_$id", 1)
+    val day = prefs.getInt("day_$id", 1)
+    val now = System.currentTimeMillis()
+    val next = nextPersianBirthday(month, day, now)
     schedule(context, id, next)
-    scheduleReminder(context, id, nextReminderAt(month, day, System.currentTimeMillis()))
+    scheduleReminder(context, id, nextReminderAt(month, day, now))
   }
 }
 
@@ -55,8 +58,7 @@ class BirthdayReminderReceiver : BroadcastReceiver() {
       if (contentIntent != null) builder.setContentIntent(contentIntent)
       manager.notify(id.hashCode(), builder.build())
     }
-    val next = nextPersianBirthday(month, day, System.currentTimeMillis())
-    scheduleReminder(context, id, nextReminderAt(prefs.getInt("month_$id", 1), prefs.getInt("day_$id", 1), now))
+    scheduleReminder(context, id, nextReminderAt(month, day, System.currentTimeMillis()))
   }
 }
 
@@ -70,8 +72,9 @@ class BirthdaySmsBootReceiver : BroadcastReceiver() {
       schedule(context, id, next)
     }
     for (id in prefs.getStringSet("reminder_ids", emptySet()) ?: emptySet()) {
-      val next = nextPersianBirthday(prefs.getInt("month_$id", 1), prefs.getInt("day_$id", 1), now)
-      scheduleReminder(context, id, next - 86400000L)
+      val month = prefs.getInt("month_$id", 1)
+      val day = prefs.getInt("day_$id", 1)
+      scheduleReminder(context, id, nextReminderAt(month, day, now))
     }
   }
 }
