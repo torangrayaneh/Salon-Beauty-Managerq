@@ -21,6 +21,6 @@ class BirthdaySmsReceiver : BroadcastReceiver() {
         else manager.sendTextMessage(phone, null, message, null, null)
       } catch (_: Exception) { }
     }
-    BirthdaySmsScheduler.scheduleNextYear(context, id, phone, message, timestamp)
+    BirthdaySmsScheduler.cancelOne(context, context.getSharedPreferences("nobtik_birthday_sms", Context.MODE_PRIVATE), id)
   }
 }
