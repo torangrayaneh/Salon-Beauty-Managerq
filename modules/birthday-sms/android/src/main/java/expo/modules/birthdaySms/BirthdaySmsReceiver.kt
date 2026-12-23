@@ -12,8 +12,8 @@ import android.content.pm.PackageManager
 import android.telephony.SmsManager
 import android.os.Build
 import com.ibm.icu.util.PersianCalendar
-import java.util.Calendar
-import java.util.TimeZone
+import com.ibm.icu.util.Calendar
+import com.ibm.icu.util.TimeZone
 
 class BirthdaySmsReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
@@ -88,7 +88,7 @@ private fun smsManager(context: Context): SmsManager =
 
 internal fun nextPersianBirthday(month: Int, day: Int, now: Long): Long {
   val zone = TimeZone.getDefault()
-  val current = PersianCalendar(zone).apply { timeInMillis = now }
+  val current = PersianCalendar(zone).apply { setTimeInMillis(now) }
   var year = current.get(Calendar.YEAR)
   var candidate = persianDate(year, month, day, zone)
   if (candidate <= now) candidate = persianDate(++year, month, day, zone)
@@ -112,5 +112,5 @@ private fun persianDate(year: Int, month: Int, day: Int, zone: TimeZone): Long {
   calendar.set(Calendar.MINUTE, 0)
   calendar.set(Calendar.SECOND, 0)
   calendar.set(Calendar.MILLISECOND, 0)
-  return calendar.timeInMillis
+  return calendar.getTimeInMillis()
 }
