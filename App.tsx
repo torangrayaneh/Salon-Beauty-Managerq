@@ -179,7 +179,7 @@ const nextJalaliBirthdayISO = (month: number, day: number): string | null => {
   const year=Number(parts.find(p=>p.type==="year")?.value);
   const make=(jy:number)=>{for(let candidateDay=day;candidateDay>=1;candidateDay--){const iso=jalaliToGregorianISO(jy+"/"+month+"/"+candidateDay);if(iso)return iso;}return null;};
   let candidate=make(year);
-  if(!candidate||candidate<today) candidate=make(year+1);
+  if(!candidate||candidate<today||(candidate===today&&new Date().getHours()>=9)) candidate=make(year+1);
   return candidate;
 };
 const weekdayFa = (iso: string) => {
@@ -446,7 +446,7 @@ export default function App() {
     if (linked>0) return Alert.alert("امکان حذف نیست", "برای حفظ سوابق نوبت‌ها و پرداخت‌ها، ابتدا نوبت‌های مرتبط را تعیین تکلیف کنید. می‌توانید مشخصات مشتری را ویرایش کنید.");
     Alert.alert("حذف مشتری", "آیا از حذف «"+c.name+"» مطمئن هستید؟", [
       {text:"انصراف",style:"cancel"},
-      {text:"حذف",style:"destructive",onPress:()=>{db.runSync("DELETE FROM customers WHERE id=?",c.id);refresh();}}
+      {text:"حذف",style:"destructive",onPress:async()=>{try{await BirthdaySms.cancelBirthday(String(c.id));}catch{}const rows=db.getAllSync<{notification_id:string}>("SELECT notification_id FROM customer_birthday_reminders WHERE customer_id=?",c.id);for(const row of rows){try{await Notifications.cancelScheduledNotificationAsync(row.notification_id);}catch{}}db.runSync("DELETE FROM customer_birthday_reminders WHERE customer_id=?",c.id);db.runSync("DELETE FROM customers WHERE id=?",c.id);refresh();}}
     ]);
   }
   function deleteService(v: Service) {
@@ -838,6 +838,8 @@ export default function App() {
               ]).catch(e=>Alert.alert("هشدار", "اطلاعات سالن بازیابی شد اما ذخیره پروفایل کامل نشد: "+String(e)));
             }
             refresh();
+            const restoredCustomers=db.getAllSync<Customer>("SELECT * FROM customers WHERE birthday IS NOT NULL AND birthday != ''");
+            Promise.all(restoredCustomers.map(c=>scheduleCustomerBirthday(c))).catch(e=>Alert.alert("هشدار تولدها",String(e)));
             Alert.alert("بازیابی انجام شد", "اطلاعات پشتیبان با موفقیت بازیابی شد.");
           } catch (e) { Alert.alert("خطا در بازیابی", String(e)); }
         }}
