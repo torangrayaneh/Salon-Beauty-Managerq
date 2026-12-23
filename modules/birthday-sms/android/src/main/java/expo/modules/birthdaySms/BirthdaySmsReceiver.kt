@@ -18,7 +18,7 @@ class BirthdaySmsReceiver : BroadcastReceiver() {
     val phone = prefs.getString("phone_$id", null) ?: return
     val message = prefs.getString("message_$id", null) ?: return
     if (Build.VERSION.SDK_INT >= 23 && context.checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return
-    try { smsManager(context).sendTextMessage(phone, null, message, null, null) } catch (_: Exception) { return }
+    try { val manager=smsManager(context); val parts=manager.divideMessage(message); if(parts.size>1) manager.sendMultipartTextMessage(phone,null,parts,null,null) else manager.sendTextMessage(phone,null,message,null,null) } catch (_: Exception) { return }
     schedule(context, id, nextPersianBirthday(prefs.getInt("month_$id", 1), prefs.getInt("day_$id", 1), System.currentTimeMillis()))
   }
 }
