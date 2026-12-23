@@ -3,13 +3,15 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, "fix/nobtik-time-profile-bank-logo", "fix/full-app-audit-2026-12-17"]
+    branches: [main, "fix/nobtik-time-profile-bank-logo", "fix/full-app-audit-2026-12-17", "feature/birthday-contacts-auto-sms"]
     paths:
       - "App.tsx"
       - "app.json"
       - "package.json"
       - ".github/workflows/android-apk.yml"
       - "assets/**"
+      - "modules/**"
+      - "plugins/**"
 
 jobs:
   build:
