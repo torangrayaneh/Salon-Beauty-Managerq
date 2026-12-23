@@ -23,7 +23,7 @@ class BirthdaySmsModule : Module() {
         .putString("name_$id", customerName)
         .putInt("month_$id", jalaliMonth)
         .putInt("day_$id", jalaliDay).apply()
-      scheduleReminder(context, id, firstTriggerAt.toLong() - 86400000L)
+      scheduleReminder(context, id, nextReminderAt(jalaliMonth, jalaliDay, System.currentTimeMillis()))
     }
 
     AsyncFunction("scheduleBirthday") { id: String, customerName: String, phone: String, message: String, jalaliMonth: Int, jalaliDay: Int, firstTriggerAt: Double ->
