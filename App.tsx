@@ -394,22 +394,31 @@ export default function App() {
     if (result.success) setLocked(false);
   }
 
-  function saveCustomer() {
+  async function saveCustomer() {
     if (!name.trim()) return Alert.alert("اطلاعات ناقص", "نام مشتری را وارد کنید.");
-    if (editCustomerId !== null) {
-      db.runSync("UPDATE customers SET name=?, phone=?, note=? WHERE id=?", name.trim(), phone.trim(), note.trim(), editCustomerId);
-      clearForm(); setModal(null); refresh();
-      Alert.alert("ویرایش انجام شد", "مشخصات مشتری به‌روزرسانی شد.");
-      return;
+    const birthdayValue=birthday.trim();
+    if(birthdayValue&&!jalaliToGregorianISO(birthdayValue)) return Alert.alert("تاریخ تولد نامعتبر","تاریخ را به شکل شمسی ۱۴۰۰/۰۵/۲۱ وارد کنید.");
+    if(birthdayAutoSms&&(!birthdayValue||!phone.trim())) return Alert.alert("اطلاعات ناقص","برای پیامک خودکار، تاریخ تولد و شماره موبایل مشتری الزامی است.");
+    let smsEnabled=birthdayAutoSms;
+    if(smsEnabled&&Platform.OS==="android") {
+      const permission=await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.SEND_SMS,{title:"مجوز ارسال پیامک تولد",message:"برای ارسال خودکار پیام تبریک در روز تولد مشتری، اجازه ارسال پیامک لازم است. پس از اعطای مجوز، برای هر پیام تأیید جداگانه نمایش داده نمی‌شود.",buttonPositive:"اجازه می‌دهم",buttonNegative:"فعلاً نه",buttonNeutral:"بعداً"});
+      if(permission!==PermissionsAndroid.RESULTS.GRANTED) smsEnabled=false;
     }
-    db.runSync("INSERT INTO customers (name,phone,note) VALUES (?,?,?)", name.trim(), phone.trim(), note.trim());
-    const inserted = db.getFirstSync<{id:number}>("SELECT last_insert_rowid() AS id");
+    let customerId=editCustomerId;
+    if (editCustomerId !== null) {
+      db.runSync("UPDATE customers SET name=?, phone=?, note=?, birthday=?, birthday_sms_enabled=? WHERE id=?", name.trim(), phone.trim(), note.trim(), birthdayValue, smsEnabled?1:0, editCustomerId);
+    } else {
+      db.runSync("INSERT INTO customers (name,phone,note,birthday,birthday_sms_enabled) VALUES (?,?,?,?,?)", name.trim(), phone.trim(), note.trim(), birthdayValue, smsEnabled?1:0);
+      customerId=db.getFirstSync<{id:number}>("SELECT last_insert_rowid() AS id")?.id??null;
+    }
+    if(customerId!==null){const saved=db.getFirstSync<Customer>("SELECT * FROM customers WHERE id=?",customerId);if(saved) await scheduleCustomerBirthday(saved);}
     const savedName=name.trim();
-    setName(""); setPhone(""); setNote("");
-    refresh();
-    if (returnToAppointment && inserted?.id) {
-      setCustomerId(String(inserted.id)); setAppointmentCustomerQuery(savedName); setReturnToAppointment(false); setModal("appointment");
-    } else { setModal(null); }
+    clearForm(); setModal(null); refresh();
+    if (returnToAppointment && customerId) {
+      setCustomerId(String(customerId)); setAppointmentCustomerQuery(savedName); setReturnToAppointment(false); setModal("appointment");
+    }
+    if(birthdayAutoSms&&!smsEnabled) Alert.alert("مجوز پیامک داده نشد","مشتری ذخیره شد؛ اما ارسال خودکار تولد فعال نشد. مجوز پیامک را از تنظیمات اندروید فعال کنید.");
+    else Alert.alert(editCustomerId!==null?"ویرایش انجام شد":"مشتری ثبت شد",smsEnabled?"یادآوری تولد و ارسال خودکار پیامک تنظیم شد.":"اطلاعات مشتری ذخیره شد.");
   }
   function saveService() {
     if (!serviceTitle.trim() || !price || parseAmount(price) < 0) return Alert.alert("اطلاعات ناقص", "نام خدمت و مبلغ را وارد کنید.");
@@ -424,7 +433,7 @@ export default function App() {
   }
   function editCustomer(c: Customer) {
     setEditCustomerId(c.id); setEditServiceId(null);
-    setName(c.name); setPhone(c.phone); setNote(c.note||"");
+    setName(c.name); setPhone(c.phone); setNote(c.note||""); setBirthday(c.birthday||""); setBirthdayAutoSms(!!c.birthday_sms_enabled);
     setModal("customer");
   }
   function editService(v: Service) {
@@ -521,7 +530,7 @@ export default function App() {
   function deleteExpense(item:Expense){Alert.alert("حذف هزینه","هزینه «"+item.title+"» حذف شود؟",[{text:"انصراف",style:"cancel"},{text:"حذف",style:"destructive",onPress:()=>{db.runSync("DELETE FROM expenses WHERE id=?",item.id);refresh();}}]);}
 
   function clearForm() {
-    setName(""); setPhone(""); setNote(""); setServiceTitle(""); setPrice(""); setDuration("60");
+    setName(""); setPhone(""); setNote(""); setBirthday(""); setBirthdayAutoSms(false); setServiceTitle(""); setPrice(""); setDuration("60");
     setCustomerId(""); setAppointmentCustomerQuery(""); setServiceId(""); setServiceDropdownOpen(false);
     setEditCustomerId(null); setEditServiceId(null); setEditAppointmentId(null);
   }
