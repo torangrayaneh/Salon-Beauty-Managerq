@@ -251,6 +251,7 @@ export default function App() {
   const [birthday, setBirthday] = useState("");
   const [birthdayAutoSms, setBirthdayAutoSms] = useState(false);
   const [contactPickerOpen, setContactPickerOpen] = useState(false);
+  const [contactSearch, setContactSearch] = useState("");
   const [phoneContacts, setPhoneContacts] = useState<Array<{id?:string;name:string;phoneNumbers?:Array<{number?:string}>}>>([]);
   const [serviceTitle, setServiceTitle] = useState("");
   const [price, setPrice] = useState("");
@@ -541,6 +542,7 @@ export default function App() {
       const result=await Contacts.getContactsAsync({fields:[Contacts.Fields.PhoneNumbers],sort:Contacts.SortTypes.FirstName});
       const usable=result.data.filter(c=>!!c.name&&!!c.phoneNumbers?.some(p=>p.number));
       setPhoneContacts(usable.map(c=>({id:c.id,name:c.name||"",phoneNumbers:c.phoneNumbers?.map(p=>({number:p.number||""}))})));
+      setContactSearch("");
       setContactPickerOpen(true);
     } catch(e) { Alert.alert("خطا در خواندن مخاطبین",String(e)); }
   }
@@ -1060,7 +1062,7 @@ export default function App() {
         </View>
       </KeyboardAvoidingView>
     </Modal>
-    <Modal visible={contactPickerOpen} transparent animationType="slide" onRequestClose={()=>setContactPickerOpen(false)}><View style={{flex:1,backgroundColor:"rgba(25,15,35,0.58)",justifyContent:"center",padding:18}}><View style={{backgroundColor:"#FFF",borderRadius:22,padding:16,maxHeight:"80%"}}><Text style={s.modalTitle}>انتخاب مخاطب گوشی</Text><ScrollView keyboardShouldPersistTaps="handled">{phoneContacts.map((c,i)=><TouchableOpacity key={c.id||String(i)} style={s.dropdownOption} onPress={()=>{setName(c.name);setPhone(c.phoneNumbers?.find(p=>p.number)?.number||"");setContactPickerOpen(false);}}><Text style={s.dropdownOptionText}>{c.name} • {c.phoneNumbers?.find(p=>p.number)?.number}</Text></TouchableOpacity>)}{!phoneContacts.length&&<Empty text="مخاطب دارای شماره پیدا نشد."/>}</ScrollView><TouchableOpacity style={s.cancelButton} onPress={()=>setContactPickerOpen(false)}><Text style={s.cancelText}>بستن</Text></TouchableOpacity></View></View></Modal>
+    <Modal visible={contactPickerOpen} transparent animationType="slide" onRequestClose={()=>setContactPickerOpen(false)}><View style={{flex:1,backgroundColor:"rgba(25,15,35,0.58)",justifyContent:"center",padding:18}}><View style={{backgroundColor:"#FFF",borderRadius:22,padding:16,maxHeight:"80%"}}><Text style={s.modalTitle}>انتخاب مخاطب گوشی</Text><TextInput style={s.input} value={contactSearch} onChangeText={setContactSearch} placeholder="جست‌وجوی نام یا شماره..." placeholderTextColor="#A79BAF" textAlign="right"/><ScrollView keyboardShouldPersistTaps="handled">{phoneContacts.filter(c=>c.name.toLocaleLowerCase().includes(contactSearch.trim().toLocaleLowerCase())||c.phoneNumbers?.some(p=>(p.number||"").includes(contactSearch.trim()))).map((c,i)=><TouchableOpacity key={c.id||String(i)} style={s.dropdownOption} onPress={()=>{setName(c.name);setPhone(c.phoneNumbers?.find(p=>p.number)?.number||"");setContactPickerOpen(false);}}><Text style={s.dropdownOptionText}>{c.name} • {c.phoneNumbers?.find(p=>p.number)?.number}</Text></TouchableOpacity>)}{!phoneContacts.length&&<Empty text="مخاطب دارای شماره پیدا نشد."/>}</ScrollView><TouchableOpacity style={s.cancelButton} onPress={()=>setContactPickerOpen(false)}><Text style={s.cancelText}>بستن</Text></TouchableOpacity></View></View></Modal>
     <Modal visible={!!smsConfirmAppointment} transparent animationType="fade" onRequestClose={()=>setSmsConfirmAppointment(null)}>
       <View style={{flex:1,backgroundColor:"rgba(25,15,35,0.58)",justifyContent:"center",padding:22}}><View style={{backgroundColor:"rgba(255,255,255,0.94)",borderRadius:28,padding:22,borderWidth:1,borderColor:"rgba(255,255,255,0.9)",shadowColor:"#281637",shadowOpacity:0.22,shadowRadius:24,elevation:16}}>
         <Text style={{fontSize:20,fontWeight:"900",color:INK,textAlign:"right",marginBottom:8}}>ارسال پیام تأیید نوبت؟</Text><Text style={{fontSize:13,color:MUTED,textAlign:"right",lineHeight:24}}>نوبت {smsConfirmAppointment?.customer_name||"مشتری"} در تاریخ {smsConfirmAppointment?jalaliDate(smsConfirmAppointment.date):""} ساعت {smsConfirmAppointment?.time||""} ثبت شد. مایلید پیامک تأیید برای مشتری ارسال شود؟</Text>
