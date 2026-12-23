@@ -1,6 +1,11 @@
 package expo.modules.birthdaySms
 
 import android.Manifest
+import android.app.BroadcastReceiver
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -18,8 +23,41 @@ class BirthdaySmsReceiver : BroadcastReceiver() {
     val phone = prefs.getString("phone_$id", null) ?: return
     val message = prefs.getString("message_$id", null) ?: return
     if (Build.VERSION.SDK_INT >= 23 && context.checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return
-    try { val manager=smsManager(context); val parts=manager.divideMessage(message); if(parts.size>1) manager.sendMultipartTextMessage(phone,null,parts,null,null) else manager.sendTextMessage(phone,null,message,null,null) } catch (_: Exception) { return }
-    schedule(context, id, nextPersianBirthday(prefs.getInt("month_$id", 1), prefs.getInt("day_$id", 1), System.currentTimeMillis()))
+    try {
+      val manager = smsManager(context)
+      val parts = manager.divideMessage(message)
+      if (parts.size > 1) manager.sendMultipartTextMessage(phone, null, parts, null, null)
+      else manager.sendTextMessage(phone, null, message, null, null)
+    } catch (_: Exception) { return }
+    val next = nextPersianBirthday(prefs.getInt("month_$id", 1), prefs.getInt("day_$id", 1), System.currentTimeMillis())
+    schedule(context, id, next)
+    scheduleReminder(context, id, next - 86400000L)
+  }
+}
+
+class BirthdayReminderReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    val id = intent.getStringExtra("customer_id") ?: return
+    val prefs = context.getSharedPreferences("nobtik_birthday_sms", Context.MODE_PRIVATE)
+    val name = prefs.getString("name_$id", null) ?: return
+    val month = prefs.getInt("month_$id", 1)
+    val day = prefs.getInt("day_$id", 1)
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    val channelId = "birthday-reminders"
+    if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(channelId, "یادآور تولد مشتریان", NotificationManager.IMPORTANCE_HIGH))
+    if (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+      val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
+      val contentIntent = launch?.let { PendingIntent.getActivity(context, id.hashCode(), it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE) }
+      val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, channelId) else @Suppress("DEPRECATION") Notification.Builder(context)
+      builder.setSmallIcon(android.R.drawable.ic_dialog_info)
+        .setContentTitle("یادآوری تولد مشتری")
+        .setContentText("فردا تولد " + name + " است؛ برای تبریک آماده شوید.")
+        .setAutoCancel(true)
+      if (contentIntent != null) builder.setContentIntent(contentIntent)
+      manager.notify(id.hashCode(), builder.build())
+    }
+    val next = nextPersianBirthday(month, day, System.currentTimeMillis())
+    scheduleReminder(context, id, next - 86400000L)
   }
 }
 
@@ -27,8 +65,14 @@ class BirthdaySmsBootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
     val prefs = context.getSharedPreferences("nobtik_birthday_sms", Context.MODE_PRIVATE)
-    for (id in prefs.getStringSet("ids", emptySet()) ?: emptySet()) {
-      schedule(context, id, nextPersianBirthday(prefs.getInt("month_$id", 1), prefs.getInt("day_$id", 1), System.currentTimeMillis()))
+    val now = System.currentTimeMillis()
+    for (id in prefs.getStringSet("sms_ids", emptySet()) ?: emptySet()) {
+      val next = nextPersianBirthday(prefs.getInt("month_$id", 1), prefs.getInt("day_$id", 1), now)
+      schedule(context, id, next)
+    }
+    for (id in prefs.getStringSet("reminder_ids", emptySet()) ?: emptySet()) {
+      val next = nextPersianBirthday(prefs.getInt("month_$id", 1), prefs.getInt("day_$id", 1), now)
+      scheduleReminder(context, id, next - 86400000L)
     }
   }
 }
