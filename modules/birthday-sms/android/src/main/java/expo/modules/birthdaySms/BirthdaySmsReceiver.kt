@@ -30,7 +30,7 @@ class BirthdaySmsReceiver : BroadcastReceiver() {
     } catch (_: Exception) { return }
     val next = nextPersianBirthday(prefs.getInt("month_$id", 1), prefs.getInt("day_$id", 1), System.currentTimeMillis())
     schedule(context, id, next)
-    scheduleReminder(context, id, next - 86400000L)
+    scheduleReminder(context, id, nextReminderAt(month, day, System.currentTimeMillis()))
   }
 }
 
@@ -56,7 +56,7 @@ class BirthdayReminderReceiver : BroadcastReceiver() {
       manager.notify(id.hashCode(), builder.build())
     }
     val next = nextPersianBirthday(month, day, System.currentTimeMillis())
-    scheduleReminder(context, id, next - 86400000L)
+    scheduleReminder(context, id, nextReminderAt(prefs.getInt("month_$id", 1), prefs.getInt("day_$id", 1), now))
   }
 }
 
@@ -83,13 +83,19 @@ private fun notificationBuilder(context: Context, channelId: String): Notificati
 private fun smsManager(context: Context): SmsManager =
   if (Build.VERSION.SDK_INT >= 31) context.getSystemService(SmsManager::class.java) else SmsManager.getDefault()
 
-private fun nextPersianBirthday(month: Int, day: Int, now: Long): Long {
+internal fun nextPersianBirthday(month: Int, day: Int, now: Long): Long {
   val zone = TimeZone.getDefault()
   val current = PersianCalendar(zone).apply { timeInMillis = now }
   var year = current.get(Calendar.YEAR)
   var candidate = persianDate(year, month, day, zone)
   if (candidate <= now) candidate = persianDate(++year, month, day, zone)
   return candidate
+}
+
+internal fun nextReminderAt(month: Int, day: Int, now: Long): Long {
+  val nextBirthday = nextPersianBirthday(month, day, now)
+  val reminder = nextBirthday - 86400000L
+  return if (reminder <= now) nextPersianBirthday(month, day, nextBirthday + 1000L) - 86400000L else reminder
 }
 
 private fun persianDate(year: Int, month: Int, day: Int, zone: TimeZone): Long {
