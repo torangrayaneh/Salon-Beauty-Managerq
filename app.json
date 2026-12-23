@@ -2,13 +2,13 @@
   "expo": {
     "name": "مدیریت سالن زیبایی",
     "slug": "salon-beauty-manager",
-    "version": "1.0.3",
+    "version": "1.0.4",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "android": {
       "package": "com.torangrayaneh.salonmanager",
-      "versionCode": 4,
+      "versionCode": 5,
       "adaptiveIcon": {
         "backgroundColor": "#21152F",
         "foregroundImage": "./assets/salon-icon.png"
@@ -21,7 +21,8 @@
       "expo-secure-store",
       "expo-local-authentication",
       "expo-notifications",
-      "expo-contacts"
+      "expo-contacts",
+      "./plugins/withBirthdaySms"
     ],
     "icon": "./assets/salon-icon.png"
   }
