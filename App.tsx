@@ -333,6 +333,7 @@ export default function App() {
       await SecureStore.setItemAsync("salon_trial_last_seen",String(Math.max(now,lastSeen)));
       if(savedLicense && verifySalonLicense(savedLicense,stableDeviceId,savedLicensePhone||savedSalonPhone||"")) setActivated(true);
       await refresh();
+      for(const customer of db.getAllSync<Customer>("SELECT * FROM customers WHERE birthday IS NOT NULL AND birthday<>''")) await scheduleBirthdayNotifications(customer.id,customer.name,customer.birthday||"");
       setReady(true);
       if (saved) await biometric();
     })().catch(e => Alert.alert("خطا", String(e)));
@@ -387,20 +388,20 @@ export default function App() {
     for(const item of old) { try { await Notifications.cancelScheduledNotificationAsync(item.notification_id); } catch {} }
     db.runSync("DELETE FROM customer_birthday_reminders WHERE customer_id=?",customerId);
     if(!birthdayValue.trim()) return;
-    const match=birthdayValue.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).match(/^\\d{4}[\\/.-](\\d{1,2})[\\/.-](\\d{1,2})$/);
+    const match=birthdayValue.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).match(/^\d{4}[\/.-](\d{1,2})[\/.-](\d{1,2})$/);
     if(!match) return;
     const currentParts=new Intl.DateTimeFormat("en-US-u-ca-persian-nu-latn",{year:"numeric",timeZone:"UTC"}).formatToParts(new Date());
     const currentYear=Number(currentParts.find(p=>p.type==="year")?.value);
-    let birthdayIso=jalaliToGregorianISO(`${currentYear}/${match[1]}/${match[2]}`);
-    if(!birthdayIso) birthdayIso=jalaliToGregorianISO(`${currentYear+1}/${match[1]}/${match[2]}`);
-    if(!birthdayIso) return;
-    if(birthdayIso<localISO(new Date())) birthdayIso=jalaliToGregorianISO(`${currentYear+1}/${match[1]}/${match[2]}`)||birthdayIso;
-    const [y,m,d]=birthdayIso.split("-").map(Number);
-    const birthdayAt=new Date(y,m-1,d,9,0,0);
-    const reminderAt=new Date(y,m-1,d-1,10,0,0);
     const ids:string[]=[];
-    if(reminderAt.getTime()>Date.now()) ids.push(await Notifications.scheduleNotificationAsync({content:{title:"یادآوری تولد مشتری",body:`فردا تولد ${customerName} است.`,data:{type:"customer-birthday",customerId}},trigger:{type:Notifications.SchedulableTriggerInputTypes.DATE,date:reminderAt}}));
-    if(birthdayAt.getTime()>Date.now()) ids.push(await Notifications.scheduleNotificationAsync({content:{title:"امروز تولد مشتری است",body:`امروز تولد ${customerName} است.`,data:{type:"customer-birthday",customerId}},trigger:{type:Notifications.SchedulableTriggerInputTypes.DATE,date:birthdayAt}}));
+    for(const jy of [currentYear,currentYear+1]) {
+      const birthdayIso=jalaliToGregorianISO(`${jy}/${match[1]}/${match[2]}`);
+      if(!birthdayIso) continue;
+      const [y,m,d]=birthdayIso.split("-").map(Number);
+      const birthdayAt=new Date(y,m-1,d,9,0,0);
+      const reminderAt=new Date(y,m-1,d-1,10,0,0);
+      if(reminderAt.getTime()>Date.now()) ids.push(await Notifications.scheduleNotificationAsync({content:{title:"یادآوری تولد مشتری",body:`فردا تولد ${customerName} است.`,data:{type:"customer-birthday",customerId}},trigger:{type:Notifications.SchedulableTriggerInputTypes.DATE,date:reminderAt}}));
+      if(birthdayAt.getTime()>Date.now()) ids.push(await Notifications.scheduleNotificationAsync({content:{title:"امروز تولد مشتری است",body:`امروز تولد ${customerName} است.`,data:{type:"customer-birthday",customerId}},trigger:{type:Notifications.SchedulableTriggerInputTypes.DATE,date:birthdayAt}}));
+    }
     ids.forEach(id=>db.runSync("INSERT INTO customer_birthday_reminders (customer_id,notification_id) VALUES (?,?)",customerId,id));
   }
 
