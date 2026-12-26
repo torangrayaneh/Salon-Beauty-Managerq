@@ -93,10 +93,14 @@ function verifySalonLicense(code: string, deviceId: string, phone: string) {
     if(!raw.startsWith("SALON2:")) return false;
     const parts=raw.slice("SALON2:".length).split(".");
     if(parts.length!==2 || !parts[0] || !parts[1]) return false;
-    const payloadWord=CryptoJS.enc.Base64.parse(parts[0].replace(/-/g,"+").replace(/_/g,"/"));
-    const payloadText=CryptoJS.enc.Utf8.stringify(payloadWord);
+    const decodeBase64Url=(value:string)=>{
+      const standard=value.replace(/-/g,"+").replace(/_/g,"/");
+      return CryptoJS.enc.Base64.parse(standard+"=".repeat((4-standard.length%4)%4));
+    };
+    const payloadText=CryptoJS.enc.Utf8.stringify(decodeBase64Url(parts[0]));
+    if(!payloadText) return false;
     const payload=JSON.parse(payloadText);
-    const signatureWord=CryptoJS.enc.Base64.parse(parts[1].replace(/-/g,"+").replace(/_/g,"/"));
+    const signatureWord=decodeBase64Url(parts[1]);
     const signatureHex=CryptoJS.enc.Hex.stringify(signatureWord);
     const pem="-----BEGIN PUBLIC KEY-----\n"+LICENSE_RSA_PUBLIC_KEY_B64.match(/.{1,64}/g)!.join("\n")+"\n-----END PUBLIC KEY-----";
     const verifier=new KJUR.crypto.Signature({alg:"SHA256withRSA"});
@@ -109,8 +113,9 @@ function verifySalonLicense(code: string, deviceId: string, phone: string) {
       payload.licenseType==="lifetime" && payload.maxDevices===1 &&
       payload.deviceId===deviceId &&
       normalized(payload.phone)===normalized(phone) &&
-      !!payload.owner && !!payload.licenseId &&
-      Number(payload.issuedAt)>0 && Number(payload.issuedAt)<=Date.now()+86400000;
+      typeof payload.owner==="string" && payload.owner.trim().length>0 &&
+      typeof payload.licenseId==="string" && payload.licenseId.length>=8 &&
+      Number.isSafeInteger(Number(payload.issuedAt)) && Number(payload.issuedAt)>0 && Number(payload.issuedAt)<=Date.now()+5*60*1000;
   } catch { return false; }
 }
 async function createPasswordHash(password:string):Promise<string> {
