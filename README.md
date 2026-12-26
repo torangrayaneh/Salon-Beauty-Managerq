@@ -56,3 +56,5 @@ npm run typecheck
 
 ## Android APK build
 The Android release workflow builds a standalone APK and verifies the embedded React Native JavaScript bundle.
+
+APK workflow trigger refresh.
