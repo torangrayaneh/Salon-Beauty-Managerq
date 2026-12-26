@@ -31,8 +31,12 @@ jobs:
         run: npm run typecheck
       - name: License issuer test
         run: npm run test:license
+      - name: Generate app icon
+        run: node -e "require('sharp')('assets/salon-icon.svg').resize(512,512).png().toFile('assets/salon-icon.png')"
       - name: Generate Android project
-        run: npx expo prebuild --platform android --non-interactive
+        env:
+          CI: "1"
+        run: npx expo prebuild --platform android
       - name: Build debug APK
         working-directory: android
         run: ./gradlew assembleDebug
