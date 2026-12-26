@@ -52,3 +52,7 @@ npm run typecheck
 - گزارش‌های پایه مالی و عملیاتی
 - ذخیره محلی SQLite
 - پشتیبان‌گیری و بازیابی پس از تأیید کاربر
+
+
+## Android APK build
+The Android release workflow builds a standalone APK and verifies the embedded React Native JavaScript bundle.
