@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert, BackHandler, Image, KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView, Switch,
+  Alert, AppState, BackHandler, Image, KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView, Switch,
   StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View
 } from "react-native";
 import * as SQLite from "expo-sqlite";
@@ -69,6 +69,9 @@ const BG = "#F0EAF6";
 const LEGACY_ED25519_PUBLIC_KEY = "nUBJKOxHxuZJrHjlGvy/tt3UmcrA+A3NHSRzUmTg478=";
 const LICENSE_RSA_PUBLIC_KEY_B64 = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAv6aFuZXVqr/pNEzU8iBms0e3DomGjE3HR/S1vRZoHmmmdANqbwi4AzmQ2JNtpSj/3XKimxFTIeMMBcj+5tfP51pWqdseStfjyhz55QKtnvcGSKtLHKmgswLQV8DwOtL5xEDF1/3y9a3fS6iEnbosK8GZMryyhyAx4asyq5Gn5xRIf5ovekl0U8lAkbSwpra8AELmyv6QGBNa1TDEtBSNoq4CVPTqdE2dqe6BCPjhmQvtwdrL/l7xuZdOgWquNTs390irPfnSQOgDGKaD2EeMrAlChB2d5/HoBHNmXN+gAXBg9+b+qJG2z+pVXRA0KrbiehK7IAEKIMu9Bb625WIdcMOcH8VQJrNTZMVFPB84YGj/YEOpQLUrTTJkbSkZJTg0E/ZWs7mWlAf4nn48p9YoPxj6MZu/HOUbSoT11ZRsDMnWw2mu5CjleyJJt2PXksJuwbR/7y0cqyDav5/ag2QJLpMyHi8SspXGJMU/RbxiW1IdATRaLxHjevgung1hk8mbAgMBAAE=";
 const TRIAL_LENGTH_MS = 10 * 24 * 60 * 60 * 1000;
+const PASSWORD_KDF_ITERATIONS = 120000;
+const PASSWORD_LOCK_THRESHOLD = 5;
+const PASSWORD_LOCK_BASE_MS = 30 * 1000;
 const DEFAULT_SMS_TEMPLATE = "مشتری گرامی {نام_مشتری}، نوبت شما در سالن {نام_سالن} در تاریخ {تاریخ} ({روز}) ساعت {ساعت} برای خدمت {خدمت} ثبت شده است. منتظر دیدار شما هستیم.";
 function verifySalonLicense(code: string, deviceId: string, phone: string) {
   try {
@@ -90,12 +93,16 @@ function verifySalonLicense(code: string, deviceId: string, phone: string) {
     if(!raw.startsWith("SALON2:")) return false;
     const parts=raw.slice("SALON2:".length).split(".");
     if(parts.length!==2 || !parts[0] || !parts[1]) return false;
-    const payloadWord=CryptoJS.enc.Base64.parse(parts[0].replace(/-/g,"+").replace(/_/g,"/"));
-    const payloadText=CryptoJS.enc.Utf8.stringify(payloadWord);
+    const decodeBase64Url=(value:string)=>{
+      const standard=value.replace(/-/g,"+").replace(/_/g,"/");
+      return CryptoJS.enc.Base64.parse(standard+"=".repeat((4-standard.length%4)%4));
+    };
+    const payloadText=CryptoJS.enc.Utf8.stringify(decodeBase64Url(parts[0]));
+    if(!payloadText) return false;
     const payload=JSON.parse(payloadText);
-    const signatureWord=CryptoJS.enc.Base64.parse(parts[1].replace(/-/g,"+").replace(/_/g,"/"));
+    const signatureWord=decodeBase64Url(parts[1]);
     const signatureHex=CryptoJS.enc.Hex.stringify(signatureWord);
-    const pem="-----BEGIN PUBLIC KEY-----\\n"+LICENSE_RSA_PUBLIC_KEY_B64.match(/.{1,64}/g)!.join("\\n")+"\\n-----END PUBLIC KEY-----";
+    const pem="-----BEGIN PUBLIC KEY-----\n"+LICENSE_RSA_PUBLIC_KEY_B64.match(/.{1,64}/g)!.join("\n")+"\n-----END PUBLIC KEY-----";
     const verifier=new KJUR.crypto.Signature({alg:"SHA256withRSA"});
     verifier.init(KEYUTIL.getKey(pem));
     verifier.updateString(payloadText);
@@ -106,9 +113,36 @@ function verifySalonLicense(code: string, deviceId: string, phone: string) {
       payload.licenseType==="lifetime" && payload.maxDevices===1 &&
       payload.deviceId===deviceId &&
       normalized(payload.phone)===normalized(phone) &&
-      !!payload.owner && !!payload.licenseId &&
-      Number(payload.issuedAt)>0 && Number(payload.issuedAt)<=Date.now()+86400000;
+      typeof payload.owner==="string" && payload.owner.trim().length>0 &&
+      typeof payload.licenseId==="string" && payload.licenseId.length>=8 &&
+      Number.isSafeInteger(Number(payload.issuedAt)) && Number(payload.issuedAt)>0 && Number(payload.issuedAt)<=Date.now()+5*60*1000;
   } catch { return false; }
+}
+async function createPasswordHash(password:string):Promise<string> {
+  const random=await Crypto.getRandomBytesAsync(16);
+  const salt=Array.from(random).map(v=>v.toString(16).padStart(2,"0")).join("");
+  const derived=CryptoJS.PBKDF2(password,CryptoJS.enc.Hex.parse(salt),{keySize:256/32,iterations:PASSWORD_KDF_ITERATIONS,hasher:CryptoJS.algo.SHA256}).toString(CryptoJS.enc.Hex);
+  return "PBKDF2-SHA256$"+PASSWORD_KDF_ITERATIONS+"$"+salt+"$"+derived;
+}
+function constantTimeTextEqual(a:string,b:string):boolean {
+  if(a.length!==b.length) return false;
+  let diff=0; for(let i=0;i<a.length;i++) diff|=a.charCodeAt(i)^b.charCodeAt(i);
+  return diff===0;
+}
+async function verifyPasswordHash(password:string,saved:string):Promise<{valid:boolean;needsUpgrade:boolean}> {
+  if(saved.startsWith("PBKDF2-SHA256$")){
+    const parts=saved.split("$"); if(parts.length!==4) return {valid:false,needsUpgrade:false};
+    const iterations=Number(parts[1]);
+    if(!Number.isSafeInteger(iterations)||iterations<100000||iterations>1000000||!/^[0-9a-f]{32}$/i.test(parts[2])||!/^[0-9a-f]{64}$/i.test(parts[3])) return {valid:false,needsUpgrade:false};
+    const derived=CryptoJS.PBKDF2(password,CryptoJS.enc.Hex.parse(parts[2]),{keySize:256/32,iterations,hasher:CryptoJS.algo.SHA256}).toString(CryptoJS.enc.Hex);
+    return {valid:constantTimeTextEqual(derived,parts[3].toLowerCase()),needsUpgrade:false};
+  }
+  // Upgrade existing unsalted SHA-256 hashes after a successful legacy login.
+  if(/^[0-9a-f]{64}$/i.test(saved)){
+    const legacy=await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256,password);
+    return {valid:constantTimeTextEqual(legacy,saved.toLowerCase()),needsUpgrade:true};
+  }
+  return {valid:false,needsUpgrade:false};
 }
 const parseAmount = (value: string) => {
   const normalized=value.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/,/g,"").trim();
@@ -211,6 +245,7 @@ export default function App() {
   const [smsConfirmAppointment, setSmsConfirmAppointment] = useState<Appointment|null>(null);
   const [hasPassword, setHasPassword] = useState(false);
   const [password, setPassword] = useState("");
+  const unlockBusy = useRef(false);
   const [tab, setTab] = useState<"home"|"customers"|"appointments"|"services"|"reports"|"finance"|"settings"|"about">("home");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -253,6 +288,12 @@ export default function App() {
     return digits.length>=6 ? getBankInfoWithCardNumber(digits) : null;
   },[salonCardNumber]);
   useEffect(()=>{const timer=setInterval(()=>setLiveNow(new Date()),1000);return ()=>clearInterval(timer);},[]);
+  useEffect(()=>{
+    const subscription=AppState.addEventListener("change",state=>{
+      if(state==="background"){setPassword("");setLocked(true);}
+    });
+    return ()=>subscription.remove();
+  },[]);
   const [weekOffset, setWeekOffset] = useState(0);
   const weekDates = useMemo(() => weekFromSaturday(new Date(),weekOffset), [weekOffset]);
   const timeSlots = useMemo(() => Array.from({length:35},(_,i)=>{const n=420+i*30;return String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");}), []);
@@ -352,17 +393,42 @@ export default function App() {
   }, []);
 
   async function unlock() {
-    const saved = await SecureStore.getItemAsync("salon_password_hash");
-    if (!saved) {
-      if (password.trim().length < 4) return Alert.alert("رمز نامعتبر", "رمز اصلی باید حداقل ۴ رقم یا نویسه باشد.");
-      const hash = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, password);
-      await SecureStore.setItemAsync("salon_password_hash", hash);
-      setHasPassword(true); setPassword(""); setLocked(false);
-      return;
-    }
-    const hash = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, password);
-    if (hash === saved) { setPassword(""); setLocked(false); }
-    else Alert.alert("خطا", "رمز واردشده صحیح نیست.");
+    if(unlockBusy.current) return;
+    unlockBusy.current=true;
+    try {
+      const now=Date.now();
+      const lockedUntil=Number(await SecureStore.getItemAsync("salon_login_locked_until")||"0");
+      if(Number.isFinite(lockedUntil)&&lockedUntil>now){
+        return Alert.alert("ورود موقتاً مسدود است",`برای امنیت، ${Math.ceil((lockedUntil-now)/1000)} ثانیه دیگر تلاش کنید.`);
+      }
+      const saved=await SecureStore.getItemAsync("salon_password_hash");
+      if(!saved){
+        if(password.trim().length<4) return Alert.alert("رمز نامعتبر","رمز اصلی باید حداقل ۴ رقم یا نویسه باشد.");
+        const hash=await createPasswordHash(password);
+        await SecureStore.setItemAsync("salon_password_hash",hash);
+        await SecureStore.setItemAsync("salon_login_failures","0");
+        await SecureStore.deleteItemAsync("salon_login_locked_until");
+        setHasPassword(true);setPassword("");setLocked(false);return;
+      }
+      const verification=await verifyPasswordHash(password,saved);
+      if(verification.valid){
+        if(verification.needsUpgrade) await SecureStore.setItemAsync("salon_password_hash",await createPasswordHash(password));
+        await SecureStore.setItemAsync("salon_login_failures","0");
+        await SecureStore.deleteItemAsync("salon_login_locked_until");
+        setPassword("");setLocked(false);
+      }else{
+        const failures=Number(await SecureStore.getItemAsync("salon_login_failures")||"0")+1;
+        await SecureStore.setItemAsync("salon_login_failures",String(failures));
+        if(failures>=PASSWORD_LOCK_THRESHOLD){
+          const lockSteps=Math.floor((failures-PASSWORD_LOCK_THRESHOLD)/5);
+          const lockMs=Math.min(15*60*1000,PASSWORD_LOCK_BASE_MS*Math.pow(2,lockSteps));
+          await SecureStore.setItemAsync("salon_login_locked_until",String(Date.now()+lockMs));
+          setPassword("");
+          Alert.alert("ورود موقتاً مسدود شد",`تعداد تلاش‌های ناموفق زیاد است. ${Math.ceil(lockMs/1000)} ثانیه بعد دوباره تلاش کنید.`);
+        }else Alert.alert("رمز اشتباه است",`رمز واردشده صحیح نیست. تلاش باقی‌مانده: ${PASSWORD_LOCK_THRESHOLD-failures}`);
+      }
+    }catch(e){Alert.alert("خطای ورود","بررسی رمز انجام نشد: "+String(e));}
+    finally{unlockBusy.current=false;}
   }
 
   async function biometric() {
@@ -370,7 +436,7 @@ export default function App() {
     const enrolled = await LocalAuthentication.isEnrolledAsync();
     if (!compatible || !enrolled) return Alert.alert("اثر انگشت", "قابلیت اثر انگشت روی گوشی فعال نیست.");
     const result = await LocalAuthentication.authenticateAsync({ promptMessage: "باز کردن مدیریت سالن", cancelLabel: "انصراف" });
-    if (result.success) setLocked(false);
+    if (result.success) { setPassword(""); setLocked(false); }
   }
 
   function saveCustomer() {

@@ -1,12 +1,13 @@
 {
   "name": "salon-beauty-manager",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "main": "expo/AppEntry",
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:license": "node scripts/test-license.mjs"
   },
   "dependencies": {
     "@expo/metro-runtime": "~6.1.2",
