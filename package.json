@@ -27,7 +27,9 @@
     "jsrsasign": "^11.1.0",
     "expo-notifications": "~0.32.17",
     "ir-banks-info": "^1.1.4",
-    "react-native-svg": "15.12.1"
+    "react-native-svg": "15.12.1",
+    "expo-contacts": "~15.0.10",
+    "nobtik-birthday-sms": "file:modules/birthday-sms"
   },
   "devDependencies": {
     "@types/crypto-js": "^4.2.2",
