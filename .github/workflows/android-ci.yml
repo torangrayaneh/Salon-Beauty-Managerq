@@ -36,7 +36,7 @@ jobs:
       - name: Generate Android project
         env:
           CI: "1"
-        run: npx expo prebuild --platform android
+        run: CI=1 npx expo prebuild --platform android
       - name: Build debug APK
         working-directory: android
         run: ./gradlew assembleDebug
