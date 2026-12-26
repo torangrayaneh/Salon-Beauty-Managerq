@@ -15,6 +15,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import * as DocumentPicker from "expo-document-picker";
 import CryptoJS from "crypto-js";
+import { pbkdf2, Buffer } from "react-native-quick-crypto";
 import * as Notifications from "expo-notifications";
 import { SvgXml } from "react-native-svg";
 import { getBankInfoWithCardNumber } from "ir-banks-info";
@@ -118,10 +119,18 @@ function verifySalonLicense(code: string, deviceId: string, phone: string) {
       Number.isSafeInteger(Number(payload.issuedAt)) && Number(payload.issuedAt)>0 && Number(payload.issuedAt)<=Date.now()+5*60*1000;
   } catch { return false; }
 }
+function derivePasswordKey(password:string,saltHex:string,iterations:number):Promise<string> {
+  return new Promise((resolve,reject)=>{
+    pbkdf2(password,Buffer.from(saltHex,"hex"),iterations,32,"sha256",(error,derivedKey)=>{
+      if(error || !derivedKey) { reject(error || new Error("Password key derivation failed")); return; }
+      resolve(derivedKey.toString("hex"));
+    });
+  });
+}
 async function createPasswordHash(password:string):Promise<string> {
   const random=await Crypto.getRandomBytesAsync(16);
   const salt=Array.from(random).map(v=>v.toString(16).padStart(2,"0")).join("");
-  const derived=CryptoJS.PBKDF2(password,CryptoJS.enc.Hex.parse(salt),{keySize:256/32,iterations:PASSWORD_KDF_ITERATIONS,hasher:CryptoJS.algo.SHA256}).toString(CryptoJS.enc.Hex);
+  const derived=await derivePasswordKey(password,salt,PASSWORD_KDF_ITERATIONS);
   return "PBKDF2-SHA256$"+PASSWORD_KDF_ITERATIONS+"$"+salt+"$"+derived;
 }
 function constantTimeTextEqual(a:string,b:string):boolean {
@@ -134,7 +143,7 @@ async function verifyPasswordHash(password:string,saved:string):Promise<{valid:b
     const parts=saved.split("$"); if(parts.length!==4) return {valid:false,needsUpgrade:false};
     const iterations=Number(parts[1]);
     if(!Number.isSafeInteger(iterations)||iterations<100000||iterations>1000000||!/^[0-9a-f]{32}$/i.test(parts[2])||!/^[0-9a-f]{64}$/i.test(parts[3])) return {valid:false,needsUpgrade:false};
-    const derived=CryptoJS.PBKDF2(password,CryptoJS.enc.Hex.parse(parts[2]),{keySize:256/32,iterations,hasher:CryptoJS.algo.SHA256}).toString(CryptoJS.enc.Hex);
+    const derived=await derivePasswordKey(password,parts[2],iterations);
     return {valid:constantTimeTextEqual(derived,parts[3].toLowerCase()),needsUpgrade:false};
   }
   // Upgrade existing unsalted SHA-256 hashes after a successful legacy login.
