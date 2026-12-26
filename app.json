@@ -14,7 +14,8 @@
         "foregroundImage": "./assets/salon-icon.png"
       },
       "permissions": [],
-      "softwareKeyboardLayoutMode": "resize"
+      "softwareKeyboardLayoutMode": "resize",
+      "allowBackup": false
     },
     "plugins": [
       "expo-sqlite",
