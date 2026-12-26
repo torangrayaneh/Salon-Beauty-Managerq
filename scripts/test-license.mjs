@@ -12,7 +12,7 @@ const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", {
 });
 const result = spawnSync(process.execPath, [path.join(here, "issue-license.mjs"), "test-device-12345678", "09123456789", "Nobtik Test"], {
   encoding: "utf8",
-  env: { ...process.env, SALON_LICENSE_PRIVATE_KEY: privateKey }
+  env: { ...process.env, SALON_LICENSE_PRIVATE_KEY: privateKey, SALON_LICENSE_PUBLIC_KEY_B64: crypto.createPublicKey(publicKey).export({ type: "spki", format: "der" }).toString("base64") }
 });
 assert.equal(result.status, 0, result.stderr || "issuer exited unsuccessfully");
 const license = result.stdout.trim();
