@@ -20,7 +20,7 @@ import { SvgXml } from "react-native-svg";
 import { getBankInfoWithCardNumber } from "ir-banks-info";
 
 type Customer = { id: number; name: string; phone: string; note: string };
-type Service = { id: number; title: string; price: number; duration: number };
+type Service = { id: number; title: string; price?: number; duration: number };
 type Appointment = { id: number; customer_id: number; service_id: number; date: string; time: string; status: string; customer_name?: string; phone?: string; service_title?: string; price?: number; paid_total?: number; completed_at?: string; duration?: number };
 type Expense = { id: number; title: string; amount: number; date: string; note: string };
 type DaySegment = { kind: "free" | "busy" | "past"; start: string; end: string; appointment?: Appointment };
@@ -268,6 +268,7 @@ export default function App() {
   const [completedHour, setCompletedHour] = useState("10");
   const [completedMinute, setCompletedMinute] = useState("00");
   const [paymentAmount, setPaymentAmount] = useState("0");
+  const [serviceCost, setServiceCost] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("نقدی");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -312,6 +313,10 @@ export default function App() {
       `);
       const appointmentColumns = db.getAllSync<{name:string}>("PRAGMA table_info(appointments)");
       if (!appointmentColumns.some(col=>col.name==="completed_at")) db.execSync("ALTER TABLE appointments ADD COLUMN completed_at TEXT DEFAULT ''");
+      if (!appointmentColumns.some(col=>col.name==="price")) {
+        db.execSync("ALTER TABLE appointments ADD COLUMN price INTEGER NOT NULL DEFAULT 0");
+        db.execSync("UPDATE appointments SET price=COALESCE((SELECT price FROM services WHERE services.id=appointments.service_id),0)");
+      }
       DEFAULT_EXPENSE_TITLES.forEach(title=>db.runSync("INSERT OR IGNORE INTO expense_categories (title) VALUES (?)",title));
       const serviceCount = db.getFirstSync<{count:number}>("SELECT COUNT(*) AS count FROM services");
       if (!serviceCount?.count) {
@@ -373,7 +378,7 @@ export default function App() {
   async function refresh() {
     setCustomers(db.getAllSync<Customer>("SELECT * FROM customers ORDER BY name"));
     setServices(db.getAllSync<Service>("SELECT * FROM services ORDER BY title"));
-    setAppointments(db.getAllSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, s.title service_title, COALESCE(s.price,0) AS price,
+    setAppointments(db.getAllSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, s.title service_title, COALESCE(a.price,0) AS price,
       COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.appointment_id=a.id),0) AS paid_total, s.duration
       FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id
       ORDER BY a.date DESC, a.time DESC`));
@@ -457,14 +462,14 @@ export default function App() {
     } else { setModal(null); }
   }
   function saveService() {
-    if (!serviceTitle.trim() || !price || parseAmount(price) < 0) return Alert.alert("اطلاعات ناقص", "نام خدمت و مبلغ را وارد کنید.");
+    if (!serviceTitle.trim()) return Alert.alert("اطلاعات ناقص", "نام نوع خدمات را وارد کنید.");
     if (editServiceId !== null) {
-      db.runSync("UPDATE services SET title=?, price=?, duration=? WHERE id=?", serviceTitle.trim(), parseAmount(price), Math.max(1, Number(duration)||60), editServiceId);
+      db.runSync("UPDATE services SET title=?, duration=? WHERE id=?", serviceTitle.trim(), Math.max(1, Number(duration)||60), editServiceId);
       clearForm(); setModal(null); refresh();
       Alert.alert("ویرایش انجام شد", "اطلاعات خدمت به‌روزرسانی شد.");
       return;
     }
-    db.runSync("INSERT INTO services (title,price,duration) VALUES (?,?,?)", serviceTitle.trim(), parseAmount(price), Math.max(1, Number(duration)||60));
+    db.runSync("INSERT INTO services (title,price,duration) VALUES (?,?,?)", serviceTitle.trim(), 0, Math.max(1, Number(duration)||60));
     clearForm(); setModal(null); refresh();
   }
   function editCustomer(c: Customer) {
@@ -474,7 +479,7 @@ export default function App() {
   }
   function editService(v: Service) {
     setEditServiceId(v.id); setEditCustomerId(null);
-    setServiceTitle(v.title); setPrice(formatAmountInput(String(v.price))); setDuration(String(v.duration));
+    setServiceTitle(v.title); setPrice(""); setDuration(String(v.duration));
     setModal("service");
   }
   function deleteCustomer(c: Customer) {
@@ -509,7 +514,7 @@ export default function App() {
       Alert.alert("ویرایش انجام شد","اطلاعات نوبت با موفقیت به‌روزرسانی شد.");
       return;
     }
-    db.runSync("INSERT INTO appointments (customer_id,service_id,date,time) VALUES (?,?,?,?)", Number(customerId), Number(serviceId), date.trim(), time.trim());
+    db.runSync("INSERT INTO appointments (customer_id,service_id,date,time,price) VALUES (?,?,?,?,0)", Number(customerId), Number(serviceId), date.trim(), time.trim());
     const inserted=db.getFirstSync<{id:number}>("SELECT last_insert_rowid() AS id");
     const savedAppointment=inserted?.id ? db.getFirstSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, s.title service_title FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id WHERE a.id=?`,inserted.id) : null;
     if(savedAppointment) await scheduleAppointmentReminders(savedAppointment);
@@ -540,18 +545,24 @@ export default function App() {
     const [hour,minute]=current.split(":");
     setCompletedHour(String(Math.min(23,Math.max(0,Number(hour)||0))).padStart(2,"0"));
     setCompletedMinute(String(Math.floor((Math.min(59,Math.max(0,Number(minute)||0)))/5)*5).padStart(2,"0"));
+    setServiceCost(formatAmountInput(String(a.price||0)));
     setPaymentAmount("0"); setPaymentMethod("نقدی"); setModal("payment");
   }
   function savePayment() {
     if (!paymentAppointment) return;
+    const total=Math.max(0,parseAmount(serviceCost));
     const amount=Math.max(0,parseAmount(paymentAmount));
+    const previousPaid=Math.max(0,Number(paymentAppointment.paid_total)||0);
+    if(total<=0) return Alert.alert("هزینه نامعتبر","هزینه نهایی خدمات باید بیشتر از صفر باشد.");
+    if(previousPaid+amount>total) return Alert.alert("مبلغ دریافتی بیشتر از هزینه است","مجموع دریافتی جدید و قبلی نباید از هزینه نهایی خدمات بیشتر باشد.");
     const completedAt=completedHour+":"+completedMinute;
     db.withTransactionSync(()=>{
       if (amount>0) db.runSync("INSERT INTO payments (appointment_id,amount,method,paid_at) VALUES (?,?,?,?)",paymentAppointment.id,amount,paymentMethod,new Date().toISOString());
-      db.runSync("UPDATE appointments SET completed_at=?, status=? WHERE id=?",completedAt,"انجام‌شده",paymentAppointment.id);
+      db.runSync("UPDATE appointments SET price=?, completed_at=?, status=? WHERE id=?",total,completedAt,"انجام‌شده",paymentAppointment.id);
     });
     setModal(null); setPaymentAppointment(null); refresh();
-    Alert.alert("ثبت شد",amount>0?"دریافتی مشتری ثبت شد. مانده بدهی به‌روزرسانی شد.":"اتمام کار ثبت شد؛ مبلغ پرداخت‌نشده در فهرست بدهکاران باقی ماند.");
+    const balance=Math.max(0,total-previousPaid-amount);
+    Alert.alert("ثبت شد",balance===0?"هزینه خدمات به‌طور کامل تسویه شد.":"اتمام کار ثبت شد. مانده بدهی: "+money(balance));
   }
   function saveExpense() {
     const title=expenseTitle.trim(); const amount=parseAmount(expenseAmount);
@@ -736,10 +747,10 @@ export default function App() {
       const escapeHtml=(value: unknown) => String(value??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
       const table=(title:string,headers:string[],rows:string[][]) => `<h2>${escapeHtml(title)}</h2><table><thead><tr>${headers.map(h=>`<th>${escapeHtml(h)}</th>`).join("")}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(cell=>`<td>${escapeHtml(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
       const customerRows=customers.map(v=>[String(v.id),v.name,v.phone,v.note||""]);
-      const serviceRows=services.map(v=>[String(v.id),v.title,money(v.price),String(v.duration)+" دقیقه"]);
+      const serviceRows=services.map(v=>[String(v.id),v.title,String(v.duration)+" دقیقه"]);
       const appointmentRows=appointments.map(v=>[v.customer_name||"",v.phone||"",v.service_title||"",jalaliDate(v.date),v.time,v.status,money(v.price||0),money(v.paid_total||0),money(Math.max(0,(v.price||0)-(v.paid_total||0)))]);
       const expenseRows=expenses.map(v=>[v.title,jalaliDate(v.date),money(v.amount),v.note||""]);
-      const content=`<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>گزارش مدیریت سالن</title><style>body{font-family:Tahoma,Arial,sans-serif;direction:rtl;padding:24px;color:#271B35}h1{color:#6B3FA0}h2{margin-top:28px;color:#6B3FA0}table{border-collapse:collapse;width:100%;margin:12px 0 24px}th,td{border:1px solid #ddd;padding:8px;text-align:right}th{background:#eee5f5}tr:nth-child(even){background:#faf8fc}</style></head><body><h1>گزارش مدیریت سالن زیبایی</h1><p>تاریخ تهیه: ${escapeHtml(new Date().toLocaleDateString("fa-IR"))}</p>${table("مشخصات مشتریان",["شناسه","نام مشتری","تلفن","یادداشت"],customerRows)}${table("فهرست خدمات",["شناسه","عنوان خدمت","مبلغ","مدت"],serviceRows)}${table("سوابق نوبت‌ها و دریافتی",["مشتری","تلفن","خدمت","تاریخ","ساعت","وضعیت","مبلغ خدمت","دریافتی","مانده"],appointmentRows)}${table("هزینه‌های سالن",["عنوان هزینه","تاریخ","مبلغ","توضیحات"],expenseRows)}<h2>خلاصه مالی</h2><p>مجموع دریافتی: ${escapeHtml(money(revenue))}</p><p>مجموع هزینه‌ها: ${escapeHtml(money(expenseTotal))}</p><p>مانده: ${escapeHtml(money(netBalance))}</p></body></html>`;
+      const content=`<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>گزارش مدیریت سالن</title><style>body{font-family:Tahoma,Arial,sans-serif;direction:rtl;padding:24px;color:#271B35}h1{color:#6B3FA0}h2{margin-top:28px;color:#6B3FA0}table{border-collapse:collapse;width:100%;margin:12px 0 24px}th,td{border:1px solid #ddd;padding:8px;text-align:right}th{background:#eee5f5}tr:nth-child(even){background:#faf8fc}</style></head><body><h1>گزارش مدیریت سالن زیبایی</h1><p>تاریخ تهیه: ${escapeHtml(new Date().toLocaleDateString("fa-IR"))}</p>${table("مشخصات مشتریان",["شناسه","نام مشتری","تلفن","یادداشت"],customerRows)}${table("فهرست خدمات",["شناسه","عنوان خدمت","مدت"],serviceRows)}${table("سوابق نوبت‌ها و دریافتی",["مشتری","تلفن","خدمت","تاریخ","ساعت","وضعیت","مبلغ خدمت","دریافتی","مانده"],appointmentRows)}${table("هزینه‌های سالن",["عنوان هزینه","تاریخ","مبلغ","توضیحات"],expenseRows)}<h2>خلاصه مالی</h2><p>مجموع دریافتی: ${escapeHtml(money(revenue))}</p><p>مجموع هزینه‌ها: ${escapeHtml(money(expenseTotal))}</p><p>مانده: ${escapeHtml(money(netBalance))}</p></body></html>`;
       const extension=format==="html"?"html":"xls";
       const uri=FileSystem.cacheDirectory+`salon-reports-${Date.now()}.${extension}`;
       await FileSystem.writeAsStringAsync(uri,"\uFEFF"+content,{encoding:FileSystem.EncodingType.UTF8});
@@ -824,8 +835,8 @@ export default function App() {
               db.runSync("DELETE FROM customers");
               db.runSync("DELETE FROM services");
               data.customers.forEach(c => db.runSync("INSERT INTO customers (id,name,phone,note) VALUES (?,?,?,?)", c.id,c.name,c.phone,c.note||""));
-              data.services.forEach(v => db.runSync("INSERT INTO services (id,title,price,duration) VALUES (?,?,?,?)", v.id,v.title,v.price,v.duration));
-              data.appointments.forEach(a => db.runSync("INSERT INTO appointments (id,customer_id,service_id,date,time,status,completed_at) VALUES (?,?,?,?,?,?,?)", a.id,a.customer_id,a.service_id,a.date,a.time,a.status||"ثبت‌شده",a.completed_at||""));
+              data.services.forEach(v => db.runSync("INSERT INTO services (id,title,price,duration) VALUES (?,?,?,?)", v.id,v.title,0,v.duration));
+              data.appointments.forEach(a => db.runSync("INSERT INTO appointments (id,customer_id,service_id,date,time,status,completed_at,price) VALUES (?,?,?,?,?,?,?,?)", a.id,a.customer_id,a.service_id,a.date,a.time,a.status||"ثبت‌شده",a.completed_at||"",Number(a.price)||0));
               (data.payments||[]).forEach(p=>db.runSync("INSERT INTO payments (id,appointment_id,amount,method,paid_at) VALUES (?,?,?,?,?)",p.id,p.appointment_id,p.amount,p.method,p.paid_at));
               (data.expenseCategories||[]).forEach(c=>db.runSync("INSERT OR IGNORE INTO expense_categories (id,title) VALUES (?,?)",c.id,c.title));
               (data.expenses||[]).forEach(e=>db.runSync("INSERT INTO expenses (id,title,amount,date,note) VALUES (?,?,?,?,?)",e.id,e.title,e.amount,e.date,e.note||""));
@@ -929,7 +940,7 @@ export default function App() {
         <Section title="فهرست نوبت‌های امروز"><Text style={s.muted}>{todayAppointments.length ? "فهرست نوبت‌های امروز" : "هنوز نوبتی برای امروز ثبت نشده است."}</Text>{todayAppointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)} onPayment={()=>openPayment(a)} onEdit={()=>editAppointment(a)} onDelete={()=>deleteAppointment(a)}/>)}</Section>
       </>}
       {tab === "customers" && <Section title="مشتریان"><TouchableOpacity style={s.addButton} onPress={() => setModal("customer")}><Text style={s.addText}>＋ افزودن مشتری</Text></TouchableOpacity>{customers.map(c => <View style={s.listCard} key={c.id}><Text style={s.cardTitle}>{c.name}</Text><Text style={s.muted}>{c.phone}</Text>{!!c.note && <Text style={s.muted}>{c.note}</Text>}<View style={s.cardActions}><TouchableOpacity style={s.editButton} onPress={()=>editCustomer(c)}><Text style={s.paymentText}>ویرایش</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={()=>deleteCustomer(c)}><Text style={s.deleteText}>حذف</Text></TouchableOpacity></View></View>)}{!customers.length && <Empty text="هنوز مشتری ثبت نشده است."/>}</Section>}
-      {tab === "services" && <Section title="خدمات سالن"><TouchableOpacity style={s.addButton} onPress={() => setModal("service")}><Text style={s.addText}>＋ افزودن خدمت</Text></TouchableOpacity>{services.map(v => <View style={s.listCard} key={v.id}><Text style={s.cardTitle}>{v.title}</Text><Text style={s.muted}>{money(v.price)}  •  {v.duration} دقیقه</Text><View style={s.cardActions}><TouchableOpacity style={s.editButton} onPress={()=>editService(v)}><Text style={s.paymentText}>ویرایش</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={()=>deleteService(v)}><Text style={s.deleteText}>حذف</Text></TouchableOpacity></View></View>)}{!services.length && <Empty text="خدمتی ثبت نشده است."/>}</Section>}
+      {tab === "services" && <Section title="خدمات سالن"><TouchableOpacity style={s.addButton} onPress={() => setModal("service")}><Text style={s.addText}>＋ افزودن خدمت</Text></TouchableOpacity>{services.map(v => <View style={s.listCard} key={v.id}><Text style={s.cardTitle}>{v.title}</Text><Text style={s.muted}>{v.duration} دقیقه</Text><View style={s.cardActions}><TouchableOpacity style={s.editButton} onPress={()=>editService(v)}><Text style={s.paymentText}>ویرایش</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={()=>deleteService(v)}><Text style={s.deleteText}>حذف</Text></TouchableOpacity></View></View>)}{!services.length && <Empty text="خدمتی ثبت نشده است."/>}</Section>}
       {tab === "appointments" && <Section title="مدیریت نوبت‌ها"><TouchableOpacity style={s.addButton} onPress={() => setModal("appointment")}><Text style={s.addText}>＋ ثبت نوبت جدید</Text></TouchableOpacity>{appointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)} onPayment={()=>openPayment(a)} onEdit={()=>editAppointment(a)} onDelete={()=>deleteAppointment(a)}/>)} {!appointments.length && <Empty text="هنوز نوبتی ثبت نشده است."/>}</Section>}
       {tab === "finance" && <Section title="امور مالی سالن">
         <View style={s.financeHero}><Text style={s.financeCaption}>مانده کل صندوق</Text><Text style={[s.financeBalance,{color:netBalance>=0?"#D8F5E2":"#FFD7D7"}]}>{money(netBalance)}</Text><Text style={s.financeCaption}>درآمد منهای تمام هزینه‌های ثبت‌شده</Text></View>
@@ -993,7 +1004,7 @@ export default function App() {
         <View style={[s.modalBox,{flexShrink:1,maxHeight:"85%"}]}><Text style={s.modalTitle}>{modal==="customer" ? (editCustomerId!==null?"ویرایش مشخصات مشتری":"ثبت مشتری جدید") : modal==="service" ? (editServiceId!==null?"ویرایش خدمت":"تعریف نوع خدمات جدید") : modal==="payment" ? "اتمام کار و ثبت دریافتی" : modal==="expense" ? (editExpenseId!==null?"ویرایش هزینه":"ثبت هزینه جدید") : editAppointmentId!==null ? "ویرایش نوبت" : "ثبت نوبت جدید"}</Text>
           <ScrollView style={{flexShrink:1}} contentContainerStyle={{paddingBottom:20}} keyboardShouldPersistTaps="handled">
             {modal==="customer" && <><Field label="نام مشتری" value={name} onChange={setName} placeholder="نام و نام خانوادگی"/><Field label="شماره موبایل" value={phone} onChange={setPhone} placeholder="09xxxxxxxxx" keyboard="phone-pad"/><Field label="یادداشت (اختیاری)" value={note} onChange={setNote} placeholder="توضیحات"/></>}
-            {modal==="service" && <><Field label="نام نوع خدمات" value={serviceTitle} onChange={setServiceTitle} placeholder="مثلاً کوتاهی مو"/><Field label="مبلغ (تومان)" value={price} onChange={v=>setPrice(formatAmountInput(v))} placeholder="مثلاً ۳۵۰,۰۰۰" keyboard="decimal-pad"/><Field label="مدت زمان (دقیقه)" value={duration} onChange={setDuration} placeholder="۶۰" keyboard="numeric"/></>}
+            {modal==="service" && <><Field label="نام نوع خدمات" value={serviceTitle} onChange={setServiceTitle} placeholder="مثلاً کوتاهی مو"/><Field label="مدت زمان (دقیقه)" value={duration} onChange={setDuration} placeholder="۶۰" keyboard="numeric"/></>}
             {modal==="expense" && <>
               <Text style={s.fieldLabel}>عنوان هزینه</Text>
               <TextInput style={s.input} value={expenseTitle} onChangeText={v=>{setExpenseTitle(v);setExpenseDropdownOpen(true);}} onFocus={()=>setExpenseDropdownOpen(true)} placeholder="مثلاً اجاره سالن" placeholderTextColor="#A79BAF"/>
@@ -1003,7 +1014,7 @@ export default function App() {
               <Text style={s.dateHint}>تاریخ انتخاب‌شده: {jalaliToGregorianISO(expenseDate) ? jalaliDate(jalaliToGregorianISO(expenseDate)!) : "تاریخ شمسی نامعتبر است؛ نمونه: ۱۴۰۵/۰۹/۲۱"}</Text>
               <Field label="توضیحات (اختیاری)" value={expenseNote} onChange={setExpenseNote} placeholder="توضیحات هزینه"/>
             </>}
-            {modal==="payment" && paymentAppointment && <><Text style={s.cardTitle}>{paymentAppointment.customer_name} • {paymentAppointment.service_title}</Text><Text style={s.muted}>مبلغ خدمت: {money(paymentAppointment.price||0)} | دریافتی قبلی: {money(paymentAppointment.paid_total||0)} | مانده: {money(Math.max(0,(paymentAppointment.price||0)-(paymentAppointment.paid_total||0)))}</Text><Text style={s.fieldLabel}>زمان اتمام کار</Text>
+            {modal==="payment" && paymentAppointment && <><Text style={s.cardTitle}>{paymentAppointment.customer_name} • {paymentAppointment.service_title}</Text><Field label="هزینه نهایی خدمات (تومان)" value={serviceCost} onChange={v=>setServiceCost(formatAmountInput(v))} placeholder="مثلاً ۲,۵۰۰,۰۰۰" keyboard="decimal-pad"/><Text style={s.muted}>دریافتی‌های قبلی: {money(paymentAppointment.paid_total||0)} • مانده پیش از دریافت جدید: {money(Math.max(0,(parseAmount(serviceCost)||0)-(paymentAppointment.paid_total||0)))}</Text><Text style={s.fieldLabel}>زمان اتمام کار</Text>
               <View style={s.timePickerRow}>
                 <View style={s.timePickerUnit}>
                   <TouchableOpacity style={s.timeStep} onPress={()=>setCompletedMinute(v=>String((Number(v)+5)%60).padStart(2,"0"))}><Text style={s.timeStepText}>＋</Text></TouchableOpacity>
@@ -1018,7 +1029,7 @@ export default function App() {
                   <TouchableOpacity style={s.timeStep} onPress={()=>setCompletedHour(v=>String((Number(v)+23)%24).padStart(2,"0"))}><Text style={s.timeStepText}>－</Text></TouchableOpacity>
                   <Text style={s.timePickerLabel}>ساعت</Text>
                 </View>
-              </View><Field label="مبلغ دریافتی این نوبت (تومان؛ صفر برای پرداخت‌نشده)" value={paymentAmount} onChange={v=>setPaymentAmount(formatAmountInput(v))} placeholder="۰" keyboard="decimal-pad"/><Text style={s.fieldLabel}>روش پرداخت</Text><View style={s.chips}>{["نقدی","انتقال همراه‌بانک","کارت‌خوان","واریز کارت‌به‌کارت","سایر"].map(m=><TouchableOpacity key={m} style={[s.chip,paymentMethod===m&&s.chipOn]} onPress={()=>setPaymentMethod(m)}><Text style={s.chipText}>{m}</Text></TouchableOpacity>)}</View><Text style={s.hint}>اگر مشتری پرداخت نکرد، مبلغ را صفر بگذارید. بعداً می‌توانید دریافت جدید ثبت کنید.</Text></>}
+              </View><Field label="مبلغ دریافتی در این مرحله (تومان)" value={paymentAmount} onChange={v=>setPaymentAmount(formatAmountInput(v))} placeholder="۰" keyboard="decimal-pad"/><Text style={s.fieldLabel}>روش پرداخت</Text><View style={s.chips}>{["نقدی","انتقال همراه‌بانک","کارت‌خوان","واریز کارت‌به‌کارت","سایر"].map(m=><TouchableOpacity key={m} style={[s.chip,paymentMethod===m&&s.chipOn]} onPress={()=>setPaymentMethod(m)}><Text style={s.chipText}>{m}</Text></TouchableOpacity>)}</View><Text style={s.hint}>اگر مشتری پرداخت نکرد، مبلغ را صفر بگذارید. بعداً می‌توانید دریافت جدید ثبت کنید.</Text></>}
             {modal==="appointment" && <>
               <Text style={s.fieldLabel}>نام مشتری</Text>
               <TextInput style={s.input} value={appointmentCustomerQuery} onChangeText={v=>{setAppointmentCustomerQuery(v);setCustomerId("");}} placeholder="ابتدای نام مشتری را وارد کنید..." placeholderTextColor="#A79BAF" />
