@@ -23,6 +23,7 @@ type Customer = { id: number; name: string; phone: string; note: string };
 type Service = { id: number; title: string; price?: number; duration: number };
 type Appointment = { id: number; customer_id: number; service_id: number; date: string; time: string; status: string; customer_name?: string; phone?: string; service_title?: string; price?: number; paid_total?: number; completed_at?: string; duration?: number };
 type Expense = { id: number; title: string; amount: number; date: string; note: string };
+type Payment = { id: number; appointment_id: number; amount: number; method: string; paid_at: string };
 type DaySegment = { kind: "free" | "busy" | "past"; start: string; end: string; appointment?: Appointment };
 const toMinutes = (time: string) => { const [h,m]=time.split(":").map(Number); return (h||0)*60+(m||0); };
 const fromMinutes = (minutes: number) => String(Math.floor(minutes/60)).padStart(2,"0")+":"+String(minutes%60).padStart(2,"0");
@@ -282,6 +283,8 @@ export default function App() {
   const [editServiceId, setEditServiceId] = useState<number|null>(null);
   const [editAppointmentId, setEditAppointmentId] = useState<number|null>(null);
   const [paymentAppointment, setPaymentAppointment] = useState<Appointment|null>(null);
+  const [paymentHistory, setPaymentHistory] = useState<Payment[]>([]);
+  const [editPaymentId, setEditPaymentId] = useState<number|null>(null);
   useEffect(()=>{if(modal==="appointment" && editAppointmentId===null){setDate(localISO(new Date()));setTime("");setWeekOffset(0);}},[modal,editAppointmentId]);
   const [completedHour, setCompletedHour] = useState("10");
   const [completedMinute, setCompletedMinute] = useState("00");
@@ -567,23 +570,28 @@ export default function App() {
     setCompletedHour(String(Math.min(23,Math.max(0,Number(hour)||0))).padStart(2,"0"));
     setCompletedMinute(String(Math.floor((Math.min(59,Math.max(0,Number(minute)||0)))/5)*5).padStart(2,"0"));
     setServiceCost(formatAmountInput(String(a.price||0)));
-    setPaymentAmount("0"); setPaymentMethod("نقدی"); setModal("payment");
+    setPaymentHistory(db.getAllSync<Payment>("SELECT * FROM payments WHERE appointment_id=? ORDER BY paid_at DESC, id DESC",a.id));
+    setEditPaymentId(null); setPaymentAmount("0"); setPaymentMethod("نقدی"); setModal("payment");
   }
   function savePayment() {
     if (!paymentAppointment) return;
     const total=Math.max(0,parseAmount(serviceCost));
     const amount=Math.max(0,parseAmount(paymentAmount));
-    const previousPaid=Math.max(0,Number(paymentAppointment.paid_total)||0);
+    const selectedPayment=editPaymentId===null?null:paymentHistory.find(p=>p.id===editPaymentId)||null;
+    const previousPaid=Math.max(0,(Number(paymentAppointment.paid_total)||0)-(selectedPayment?.amount||0));
     if(total<=0) return Alert.alert("هزینه نامعتبر","هزینه نهایی خدمات باید بیشتر از صفر باشد.");
     if(previousPaid+amount>total) return Alert.alert("مبلغ دریافتی بیشتر از هزینه است","مجموع دریافتی جدید و قبلی نباید از هزینه نهایی خدمات بیشتر باشد.");
     const completedAt=completedHour+":"+completedMinute;
     db.withTransactionSync(()=>{
-      if (amount>0) db.runSync("INSERT INTO payments (appointment_id,amount,method,paid_at) VALUES (?,?,?,?)",paymentAppointment.id,amount,paymentMethod,new Date().toISOString());
+      if(editPaymentId!==null){
+        if(amount>0) db.runSync("UPDATE payments SET amount=?, method=? WHERE id=? AND appointment_id=?",amount,paymentMethod,editPaymentId,paymentAppointment.id);
+        else db.runSync("DELETE FROM payments WHERE id=? AND appointment_id=?",editPaymentId,paymentAppointment.id);
+      }else if (amount>0) db.runSync("INSERT INTO payments (appointment_id,amount,method,paid_at) VALUES (?,?,?,?)",paymentAppointment.id,amount,paymentMethod,new Date().toISOString());
       db.runSync("UPDATE appointments SET price=?, completed_at=?, status=? WHERE id=?",total,completedAt,"انجام‌شده",paymentAppointment.id);
     });
-    setModal(null); setPaymentAppointment(null); refresh();
+    setModal(null); setPaymentAppointment(null); setPaymentHistory([]); setEditPaymentId(null); refresh();
     const balance=Math.max(0,total-previousPaid-amount);
-    Alert.alert("ثبت شد",balance===0?"هزینه خدمات به‌طور کامل تسویه شد.":"اتمام کار ثبت شد. مانده بدهی: "+money(balance));
+    Alert.alert(editPaymentId!==null?"ویرایش شد":"ثبت شد",balance===0?"هزینه خدمات به‌طور کامل تسویه شد.":"اتمام کار ثبت شد. مانده بدهی: "+money(balance));
   }
   function saveExpense() {
     const title=expenseTitle.trim(); const amount=parseAmount(expenseAmount);
@@ -1036,7 +1044,7 @@ export default function App() {
               <Text style={s.dateHint}>تاریخ انتخاب‌شده: {jalaliToGregorianISO(expenseDate) ? jalaliDate(jalaliToGregorianISO(expenseDate)!) : "تاریخ شمسی نامعتبر است؛ نمونه: ۱۴۰۵/۰۹/۲۱"}</Text>
               <Field label="توضیحات (اختیاری)" value={expenseNote} onChange={setExpenseNote} placeholder="توضیحات هزینه"/>
             </>}
-            {modal==="payment" && paymentAppointment && <><Text style={s.cardTitle}>{paymentAppointment.customer_name} • {paymentAppointment.service_title}</Text><Field label="هزینه نهایی خدمات (تومان)" value={serviceCost} onChange={v=>setServiceCost(formatAmountInput(v))} placeholder="مثلاً ۲,۵۰۰,۰۰۰" keyboard="decimal-pad"/><Text style={s.muted}>دریافتی‌های قبلی: {money(paymentAppointment.paid_total||0)} • مانده پیش از دریافت جدید: {money(Math.max(0,(parseAmount(serviceCost)||0)-(paymentAppointment.paid_total||0)))}</Text><Text style={s.fieldLabel}>زمان اتمام کار</Text>
+            {modal==="payment" && paymentAppointment && <><Text style={s.cardTitle}>{paymentAppointment.customer_name} • {paymentAppointment.service_title}</Text><Field label="هزینه نهایی خدمات (تومان)" value={serviceCost} onChange={v=>setServiceCost(formatAmountInput(v))} placeholder="مثلاً ۲,۵۰۰,۰۰۰" keyboard="decimal-pad"/><Text style={s.muted}>دریافتی‌های قبلی: {money(paymentAppointment.paid_total||0)} • مانده پیش از دریافت جدید: {money(Math.max(0,(parseAmount(serviceCost)||0)-(paymentAppointment.paid_total||0)))}</Text>{paymentHistory.length>0&&<><Text style={s.fieldLabel}>سوابق دریافتی؛ برای اصلاح هر مورد انتخاب کنید</Text>{paymentHistory.map(p=><View key={p.id} style={[s.listCard,{marginBottom:7,borderWidth:editPaymentId===p.id?1:0,borderColor:PURPLE}]}><View style={s.cardRow}><Text style={s.cardTitle}>{money(p.amount)}</Text><Text style={s.timeTag}>{p.method}</Text></View><Text style={s.muted}>{new Date(p.paid_at).toLocaleString("fa-IR")}</Text><TouchableOpacity style={s.editButton} onPress={()=>{setEditPaymentId(p.id);setPaymentAmount(formatAmountInput(String(p.amount)));setPaymentMethod(p.method);}}><Text style={s.paymentText}>{editPaymentId===p.id?"در حال ویرایش":"ویرایش این دریافت"}</Text></TouchableOpacity></View>)}</>}{editPaymentId!==null&&<TouchableOpacity style={s.cancelButton} onPress={()=>{setEditPaymentId(null);setPaymentAmount("0");setPaymentMethod("نقدی");}}><Text style={s.cancelText}>لغو ویرایش دریافت</Text></TouchableOpacity>}<Text style={s.fieldLabel}>زمان اتمام کار</Text>
               <View style={s.timePickerRow}>
                 <View style={s.timePickerUnit}>
                   <TouchableOpacity style={s.timeStep} onPress={()=>setCompletedMinute(v=>String((Number(v)+5)%60).padStart(2,"0"))}><Text style={s.timeStepText}>＋</Text></TouchableOpacity>
@@ -1051,7 +1059,7 @@ export default function App() {
                   <TouchableOpacity style={s.timeStep} onPress={()=>setCompletedHour(v=>String((Number(v)+23)%24).padStart(2,"0"))}><Text style={s.timeStepText}>－</Text></TouchableOpacity>
                   <Text style={s.timePickerLabel}>ساعت</Text>
                 </View>
-              </View><Field label="مبلغ دریافتی در این مرحله (تومان)" value={paymentAmount} onChange={v=>setPaymentAmount(formatAmountInput(v))} placeholder="۰" keyboard="decimal-pad"/><Text style={s.fieldLabel}>روش پرداخت</Text><View style={s.chips}>{["نقدی","انتقال همراه‌بانک","کارت‌خوان","واریز کارت‌به‌کارت","سایر"].map(m=><TouchableOpacity key={m} style={[s.chip,paymentMethod===m&&s.chipOn]} onPress={()=>setPaymentMethod(m)}><Text style={s.chipText}>{m}</Text></TouchableOpacity>)}</View><Text style={s.hint}>اگر مشتری پرداخت نکرد، مبلغ را صفر بگذارید. بعداً می‌توانید دریافت جدید ثبت کنید.</Text></>}
+              </View><Field label={editPaymentId!==null?"اصلاح مبلغ دریافتی (تومان)":"مبلغ دریافتی جدید (تومان)"} value={paymentAmount} onChange={v=>setPaymentAmount(formatAmountInput(v))} placeholder="۰" keyboard="decimal-pad"/><Text style={s.fieldLabel}>روش پرداخت</Text><View style={s.chips}>{["نقدی","انتقال همراه‌بانک","کارت‌خوان","واریز کارت‌به‌کارت","سایر"].map(m=><TouchableOpacity key={m} style={[s.chip,paymentMethod===m&&s.chipOn]} onPress={()=>setPaymentMethod(m)}><Text style={s.chipText}>{m}</Text></TouchableOpacity>)}</View><Text style={s.hint}>اگر مشتری پرداخت نکرد، مبلغ را صفر بگذارید. بعداً می‌توانید دریافت جدید ثبت کنید.</Text></>}
             {modal==="appointment" && <>
               <Text style={s.fieldLabel}>نام مشتری</Text>
               <TextInput style={s.input} value={appointmentCustomerQuery} onChangeText={v=>{setAppointmentCustomerQuery(v);setCustomerId("");}} placeholder="ابتدای نام مشتری را وارد کنید..." placeholderTextColor="#A79BAF" />
@@ -1087,7 +1095,7 @@ export default function App() {
               <Text style={s.dateHint}>تاریخ انتخاب‌شده: {jalaliDate(date)} • {time?"ساعت "+time:"هنوز ساعتی انتخاب نشده"}</Text>
             </>}
           </ScrollView>
-          <View style={s.modalActions}><TouchableOpacity style={s.cancelButton} onPress={() => setModal(null)}><Text style={s.cancelText}>انصراف</Text></TouchableOpacity><TouchableOpacity style={s.saveButton} onPress={modal==="customer" ? saveCustomer : modal==="service" ? saveService : modal==="payment" ? savePayment : modal==="expense" ? saveExpense : saveAppointment}><Text style={s.primaryText}>{modal==="payment" ? "ثبت اتمام کار و دریافتی" : (editCustomerId!==null||editServiceId!==null||editAppointmentId!==null||editExpenseId!==null)?"ثبت تغییرات":"ذخیره"}</Text></TouchableOpacity></View>
+          <View style={s.modalActions}><TouchableOpacity style={s.cancelButton} onPress={() => setModal(null)}><Text style={s.cancelText}>انصراف</Text></TouchableOpacity><TouchableOpacity style={s.saveButton} onPress={modal==="customer" ? saveCustomer : modal==="service" ? saveService : modal==="payment" ? savePayment : modal==="expense" ? saveExpense : saveAppointment}><Text style={s.primaryText}>{modal==="payment" ? (editPaymentId!==null?"ذخیره اصلاح دریافت":"ثبت اتمام کار و دریافتی") : (editCustomerId!==null||editServiceId!==null||editAppointmentId!==null||editExpenseId!==null)?"ثبت تغییرات":"ذخیره"}</Text></TouchableOpacity></View>
         </View>
       </KeyboardAvoidingView>
     </Modal>
