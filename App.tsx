@@ -118,10 +118,27 @@ function verifySalonLicense(code: string, deviceId: string, phone: string) {
       Number.isSafeInteger(Number(payload.issuedAt)) && Number(payload.issuedAt)>0 && Number(payload.issuedAt)<=Date.now()+5*60*1000;
   } catch { return false; }
 }
+async function derivePbkdf2Sha256Async(password:string,saltHex:string,iterations:number):Promise<string> {
+  const salt=CryptoJS.enc.Hex.parse(saltHex);
+  const hmac=CryptoJS.algo.HMAC.create(CryptoJS.algo.SHA256,password);
+  const blockIndex=CryptoJS.lib.WordArray.create([1],4);
+  hmac.reset();
+  let u=hmac.finalize(salt.clone().concat(blockIndex));
+  const result=u.clone();
+  for(let i=1;i<iterations;i++){
+    hmac.reset();
+    u=hmac.finalize(u);
+    for(let j=0;j<result.words.length;j++) result.words[j]^=u.words[j];
+    if(i%1500===0) await new Promise<void>(resolve=>setTimeout(resolve,0));
+  }
+  result.sigBytes=32;
+  result.clamp();
+  return result.toString(CryptoJS.enc.Hex);
+}
 async function createPasswordHash(password:string):Promise<string> {
   const random=await Crypto.getRandomBytesAsync(16);
   const salt=Array.from(random).map(v=>v.toString(16).padStart(2,"0")).join("");
-  const derived=CryptoJS.PBKDF2(password,CryptoJS.enc.Hex.parse(salt),{keySize:256/32,iterations:PASSWORD_KDF_ITERATIONS,hasher:CryptoJS.algo.SHA256}).toString(CryptoJS.enc.Hex);
+  const derived=await derivePbkdf2Sha256Async(password,salt,PASSWORD_KDF_ITERATIONS);
   return "PBKDF2-SHA256$"+PASSWORD_KDF_ITERATIONS+"$"+salt+"$"+derived;
 }
 function constantTimeTextEqual(a:string,b:string):boolean {
@@ -134,7 +151,7 @@ async function verifyPasswordHash(password:string,saved:string):Promise<{valid:b
     const parts=saved.split("$"); if(parts.length!==4) return {valid:false,needsUpgrade:false};
     const iterations=Number(parts[1]);
     if(!Number.isSafeInteger(iterations)||iterations<100000||iterations>1000000||!/^[0-9a-f]{32}$/i.test(parts[2])||!/^[0-9a-f]{64}$/i.test(parts[3])) return {valid:false,needsUpgrade:false};
-    const derived=CryptoJS.PBKDF2(password,CryptoJS.enc.Hex.parse(parts[2]),{keySize:256/32,iterations,hasher:CryptoJS.algo.SHA256}).toString(CryptoJS.enc.Hex);
+    const derived=await derivePbkdf2Sha256Async(password,parts[2],iterations);
     return {valid:constantTimeTextEqual(derived,parts[3].toLowerCase()),needsUpgrade:false};
   }
   // Upgrade existing unsalted SHA-256 hashes after a successful legacy login.
@@ -245,6 +262,7 @@ export default function App() {
   const [smsConfirmAppointment, setSmsConfirmAppointment] = useState<Appointment|null>(null);
   const [hasPassword, setHasPassword] = useState(false);
   const [password, setPassword] = useState("");
+  const [unlocking, setUnlocking] = useState(false);
   const unlockBusy = useRef(false);
   const [tab, setTab] = useState<"home"|"customers"|"appointments"|"services"|"reports"|"finance"|"settings"|"about">("home");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -400,6 +418,9 @@ export default function App() {
   async function unlock() {
     if(unlockBusy.current) return;
     unlockBusy.current=true;
+    setUnlocking(true);
+    // Let React paint the progress state before beginning the CPU-intensive KDF.
+    await new Promise<void>(resolve=>setTimeout(resolve,40));
     try {
       const now=Date.now();
       const lockedUntil=Number(await SecureStore.getItemAsync("salon_login_locked_until")||"0");
@@ -433,7 +454,7 @@ export default function App() {
         }else Alert.alert("رمز اشتباه است",`رمز واردشده صحیح نیست. تلاش باقی‌مانده: ${PASSWORD_LOCK_THRESHOLD-failures}`);
       }
     }catch(e){Alert.alert("خطای ورود","بررسی رمز انجام نشد: "+String(e));}
-    finally{unlockBusy.current=false;}
+    finally{unlockBusy.current=false;setUnlocking(false);}
   }
 
   async function biometric() {
@@ -916,7 +937,7 @@ export default function App() {
     <View style={s.lockDivider}/>
     <Text style={s.lockSub}>{hasPassword ? "برای ورود، رمز اصلی را وارد کنید" : "برای شروع، رمز اصلی خود را بسازید"}</Text>
     <TextInput style={s.lockInput} value={password} onChangeText={setPassword} placeholder="رمز اصلی" placeholderTextColor="#BFAFCB" secureTextEntry accessibilityLabel="رمز اصلی" returnKeyType="done" onSubmitEditing={unlock} />
-    <TouchableOpacity style={s.primaryWide} onPress={unlock} accessibilityRole="button"><Text style={s.primaryText}>{hasPassword ? "ورود به برنامه" : "ثبت رمز و شروع"}</Text></TouchableOpacity>
+    <TouchableOpacity style={[s.primaryWide,unlocking&&{opacity:0.72}]} onPress={unlock} disabled={unlocking} accessibilityRole="button"><Text style={s.primaryText}>{unlocking?"در حال بررسی رمز…":(hasPassword ? "ورود به برنامه" : "ثبت رمز و شروع")}</Text></TouchableOpacity>
     {hasPassword && <TouchableOpacity style={s.bioButton} onPress={biometric} accessibilityRole="button"><Text style={s.bioText}>◉   ورود با اثر انگشت</Text></TouchableOpacity>}
     <Text style={s.lockTagline}>زیبایی، برنامه‌ریزی دقیق‌تر...</Text>
   </View></ScrollView></KeyboardAvoidingView></SafeAreaView>;
