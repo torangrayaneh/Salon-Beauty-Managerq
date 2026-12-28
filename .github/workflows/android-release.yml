@@ -10,6 +10,8 @@ on:
       - "package.json"
       - "package-lock.json"
       - "README.md"
+      - "App.tsx"
+      - "assets/**"
       - "src/**"
       - "app/**"
 
@@ -86,8 +88,8 @@ jobs:
           PY
             echo "SIGNING_MODE=official" >> "$GITHUB_ENV"
           else
-            echo "Signing secrets are not configured; building a test APK signed with the default debug key."
-            echo "SIGNING_MODE=test" >> "$GITHUB_ENV"
+            echo "::error::Official signing secrets are missing. Refusing to produce an unsigned/test release APK."
+            exit 1
           fi
 
       - name: Build APK
