@@ -59,15 +59,15 @@ jobs:
           if marker not in s:
               raise SystemExit("React Native Gradle plugin block is missing")
           start = s.index(marker) + len(marker)
-          end = s.find("\\n}", start)
+          end = s.find("\n}", start)
           if end < 0:
               raise SystemExit("Could not locate the end of the react { } block")
           block = s[start:end]
           import re
-          if re.search(r"(?m)^\\s*debuggableVariants\\s*=", block):
-              block = re.sub(r"(?m)^\\s*debuggableVariants\\s*=.*$", "    debuggableVariants = []", block)
+          if re.search(r"(?m)^\s*debuggableVariants\s*=", block):
+              block = re.sub(r"(?m)^\s*debuggableVariants\s*=.*$", "    debuggableVariants = []", block)
           else:
-              block = "\\n    debuggableVariants = []" + block
+              block = "\n    debuggableVariants = []" + block
           s = s[:start] + block + s[end:]
           p.write_text(s)
           PY
