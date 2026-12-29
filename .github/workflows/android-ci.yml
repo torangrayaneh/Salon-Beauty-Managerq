@@ -34,12 +34,42 @@ jobs:
       - name: Generate app icon
         run: node -e "require('sharp')('assets/salon-icon.svg').resize(512,512).png().toFile('assets/salon-icon.png')"
       - name: Generate Android project
-        env:
-          CI: "1"
         run: CI=1 npx expo prebuild --platform android
-      - name: Build debug APK
+      - name: Configure React Native to bundle JavaScript in debug APK
+        working-directory: android/app
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path("build.gradle")
+          s = p.read_text()
+          marker = "react {"
+          if marker not in s:
+              raise SystemExit("React Native Gradle plugin block is missing")
+          start = s.index(marker) + len(marker)
+          end = s.find("\\n}", start)
+          if end < 0:
+              raise SystemExit("Could not locate the end of the react block")
+          block = s[start:end]
+          if re.search(r"(?m)^\\s*debuggableVariants\\s*=", block):
+              block = re.sub(r"(?m)^\\s*debuggableVariants\\s*=.*$", "    debuggableVariants = []", block)
+          else:
+              block = "\\n    debuggableVariants = []" + block
+          p.write_text(s[:start] + block + s[end:])
+          PY
+          grep -A8 '^react {' build.gradle
+      - name: Build and verify embedded JavaScript bundle
         working-directory: android
-        run: ./gradlew assembleDebug
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:createBundleDebugJsAndAssets
+          BUNDLE="app/build/generated/assets/createBundleDebugJsAndAssets/index.android.bundle"
+          test -s "$BUNDLE"
+          echo "Generated JavaScript bundle: $(wc -c < "$BUNDLE") bytes"
+          ./gradlew assembleDebug
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          unzip -Z1 "$APK" | grep -qx 'assets/index.android.bundle'
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
