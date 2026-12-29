@@ -73,80 +73,28 @@ jobs:
           PY
           grep -A8 '^react {' build.gradle
 
-      - name: Configure signing when release secrets exist
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/nobtik-release.jks"
-            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/nobtik-release.jks"
-            export ANDROID_KEYSTORE_PASSWORD="$STORE_PASSWORD"
-            export ANDROID_KEY_ALIAS="$KEY_ALIAS"
-            export ANDROID_KEY_PASSWORD="$KEY_PASSWORD"
-            {
-              echo "ANDROID_KEYSTORE_PATH=$ANDROID_KEYSTORE_PATH"
-              echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
-              echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS"
-              echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
-            } >> "$GITHUB_ENV"
-            python3 - <<'PY'
-          from pathlib import Path
-          p = Path("android/app/build.gradle")
-          s = p.read_text()
-          marker = "    signingConfigs {"
-          config = """    signingConfigs {
-                  release {
-                      storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))
-                      storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
-                      keyAlias System.getenv("ANDROID_KEY_ALIAS")
-                      keyPassword System.getenv("ANDROID_KEY_PASSWORD")
-                  }
-          """
-          if marker not in s:
-              raise SystemExit("Could not locate Android signingConfigs block")
-          s = s.replace(marker, config, 1)
-          s = s.replace("signingConfig signingConfigs.debug", "signingConfig signingConfigs.release")
-          p.write_text(s)
-          PY
-            echo "SIGNING_MODE=official" >> "$GITHUB_ENV"
-          else
-            echo "::error::Official signing secrets are missing. Refusing to produce an unsigned/test release APK."
-            exit 1
-          fi
-
-      - name: Build and verify embedded JavaScript bundle
+      - name: Build debug APK and verify embedded JavaScript bundle
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew :app:createBundleReleaseJsAndAssets
-          BUNDLE="app/build/generated/assets/react/release/index.android.bundle"
+          ./gradlew :app:createBundleDebugJsAndAssets
+          BUNDLE="app/build/generated/assets/react/debug/index.android.bundle"
           test -s "$BUNDLE"
           echo "Embedded JS bundle generated: $(wc -c < "$BUNDLE") bytes"
-          ./gradlew assembleRelease
-          APK="app/build/outputs/apk/release/app-release.apk"
+          ./gradlew assembleDebug
+          APK="app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
           unzip -Z1 "$APK" | grep -qx 'assets/index.android.bundle'
           "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify --verbose "$APK"
 
-      - name: Prepare APK artifact
-        run: |
-          cp android/app/build/outputs/apk/release/app-release.apk Nobtik-release.apk
-          echo "APK signing mode: $SIGNING_MODE"
+      - name: Prepare debug APK artifact
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Nobtik-debug.apk
 
-      - name: Upload APK
+      - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: Nobtik-android-${{ env.SIGNING_MODE }}
-          path: Nobtik-release.apk
+          name: Nobtik-android-debug
+          path: Nobtik-debug.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish official signed GitHub Release
-        if: env.SIGNING_MODE == 'official' && startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" Nobtik-release.apk --title "Nobtik $GITHUB_REF_NAME" --notes "Official signed Android release for Nobtik." || gh release upload "$GITHUB_REF_NAME" Nobtik-release.apk --clobber
