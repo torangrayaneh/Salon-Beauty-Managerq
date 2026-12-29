@@ -1,8 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert, AppState, BackHandler, Image, KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView, Switch,
+  AppState, BackHandler, Image, KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView, Switch,
   StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View
 } from "react-native";
+import { MaterialIcons } from "@expo/vector-icons";
+import { useFonts } from "expo-font";
+import { Vazirmatn_400Regular } from "@expo-google-fonts/vazirmatn";
 import * as SQLite from "expo-sqlite";
 import * as Application from "expo-application";
 import nacl from "tweetnacl";
@@ -18,6 +21,8 @@ import CryptoJS from "crypto-js";
 import * as Notifications from "expo-notifications";
 import { SvgXml } from "react-native-svg";
 import { getBankInfoWithCardNumber } from "ir-banks-info";
+
+(Text as any).defaultProps = { ...(Text as any).defaultProps, style: [{ fontFamily: "Vazirmatn_400Regular" }, (Text as any).defaultProps?.style] };
 
 type Customer = { id: number; name: string; phone: string; note: string };
 type Service = { id: number; title: string; price?: number; duration: number };
@@ -66,7 +71,8 @@ const INK = "#271B35";
 const MUTED = "#82778D";
 const DEFAULT_SERVICE_NAMES = ["کوتاهی مو","رنگ و مش","هایلایت","کراتین و احیا","براشینگ و شینیون","میکاپ","اصلاح و ابرو","کاشت و ترمیم ناخن","مانیکور و پدیکور","پاکسازی پوست","سایر خدمات"];
 const DEFAULT_EXPENSE_TITLES = ["اجاره سالن","شارژ ساختمان","آب","برق","گاز","اینترنت و تلفن","خرید مواد و لوازم مصرفی","تعمیرات و نگهداری","حقوق و دستمزد","تبلیغات","سایر هزینه‌ها"];
-const BG = "#F0EAF6";
+const BG = "#F7F3FA";
+const GOLD = "#C9A45C";
 const LEGACY_ED25519_PUBLIC_KEY = "nUBJKOxHxuZJrHjlGvy/tt3UmcrA+A3NHSRzUmTg478=";
 const LICENSE_RSA_PUBLIC_KEY_B64 = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAv6aFuZXVqr/pNEzU8iBms0e3DomGjE3HR/S1vRZoHmmmdANqbwi4AzmQ2JNtpSj/3XKimxFTIeMMBcj+5tfP51pWqdseStfjyhz55QKtnvcGSKtLHKmgswLQV8DwOtL5xEDF1/3y9a3fS6iEnbosK8GZMryyhyAx4asyq5Gn5xRIf5ovekl0U8lAkbSwpra8AELmyv6QGBNa1TDEtBSNoq4CVPTqdE2dqe6BCPjhmQvtwdrL/l7xuZdOgWquNTs390irPfnSQOgDGKaD2EeMrAlChB2d5/HoBHNmXN+gAXBg9+b+qJG2z+pVXRA0KrbiehK7IAEKIMu9Bb625WIdcMOcH8VQJrNTZMVFPB84YGj/YEOpQLUrTTJkbSkZJTg0E/ZWs7mWlAf4nn48p9YoPxj6MZu/HOUbSoT11ZRsDMnWw2mu5CjleyJJt2PXksJuwbR/7y0cqyDav5/ag2QJLpMyHi8SspXGJMU/RbxiW1IdATRaLxHjevgung1hk8mbAgMBAAE=";
 const TRIAL_LENGTH_MS = 10 * 24 * 60 * 60 * 1000;
@@ -234,6 +240,7 @@ const weekFromSaturday = (base: Date, offset = 0) => {
 };
 
 export default function App() {
+  const [fontsLoaded] = useFonts({ Vazirmatn_400Regular });
   const [ready, setReady] = useState(false);
   const [trialStartedAt, setTrialStartedAt] = useState(0);
   const [deviceId, setDeviceId] = useState("");
@@ -270,6 +277,10 @@ export default function App() {
   const backgroundLockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [tab, setTab] = useState<"home"|"customers"|"appointments"|"services"|"reports"|"finance"|"settings"|"about">("home");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [appAlert, setAppAlert] = useState<{title:string;message:string;buttons:Array<{text:string;style?:"default"|"cancel"|"destructive";onPress?:()=>void}>} | null>(null);
+  function showAlert(title:string,message?:string,buttons?:Array<{text:string;style?:"default"|"cancel"|"destructive";onPress?:()=>void}>) {
+    setAppAlert({title,message:message||"",buttons:buttons?.length?buttons:[{text:"باشه"}]});
+  }
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
@@ -410,7 +421,7 @@ export default function App() {
       await refresh();
       setReady(true);
       if (saved) await biometric();
-    })().catch(e => Alert.alert("خطا", String(e)));
+    })().catch(e => showAlert("خطا", String(e)));
   }, []);
 
   async function refresh() {
@@ -429,7 +440,7 @@ export default function App() {
       const data = response.notification.request.content.data as { type?: string; phone?: string; smsBody?: string };
       if (data.type === "sms-reminder" && data.phone && data.smsBody) {
         if (await SMS.isAvailableAsync()) await SMS.sendSMSAsync([data.phone], data.smsBody);
-        else Alert.alert("پیامک در دسترس نیست", "امکان باز کردن برنامه پیامک روی این دستگاه فراهم نیست.");
+        else showAlert("پیامک در دسترس نیست", "امکان باز کردن برنامه پیامک روی این دستگاه فراهم نیست.");
       }
     });
     return () => subscription.remove();
@@ -445,11 +456,11 @@ export default function App() {
       const now=Date.now();
       const lockedUntil=Number(await SecureStore.getItemAsync("salon_login_locked_until")||"0");
       if(Number.isFinite(lockedUntil)&&lockedUntil>now){
-        return Alert.alert("ورود موقتاً مسدود است",`برای امنیت، ${Math.ceil((lockedUntil-now)/1000)} ثانیه دیگر تلاش کنید.`);
+        return showAlert("ورود موقتاً مسدود است",`برای امنیت، ${Math.ceil((lockedUntil-now)/1000)} ثانیه دیگر تلاش کنید.`);
       }
       const saved=await SecureStore.getItemAsync("salon_password_hash");
       if(!saved){
-        if(password.trim().length<4) return Alert.alert("رمز نامعتبر","رمز اصلی باید حداقل ۴ رقم یا نویسه باشد.");
+        if(password.trim().length<4) return showAlert("رمز نامعتبر","رمز اصلی باید حداقل ۴ رقم یا نویسه باشد.");
         const hash=await createPasswordHash(password);
         await SecureStore.setItemAsync("salon_password_hash",hash);
         await SecureStore.setItemAsync("salon_login_failures","0");
@@ -470,27 +481,27 @@ export default function App() {
           const lockMs=Math.min(15*60*1000,PASSWORD_LOCK_BASE_MS*Math.pow(2,lockSteps));
           await SecureStore.setItemAsync("salon_login_locked_until",String(Date.now()+lockMs));
           setPassword("");
-          Alert.alert("ورود موقتاً مسدود شد",`تعداد تلاش‌های ناموفق زیاد است. ${Math.ceil(lockMs/1000)} ثانیه بعد دوباره تلاش کنید.`);
-        }else Alert.alert("رمز اشتباه است",`رمز واردشده صحیح نیست. تلاش باقی‌مانده: ${PASSWORD_LOCK_THRESHOLD-failures}`);
+          showAlert("ورود موقتاً مسدود شد",`تعداد تلاش‌های ناموفق زیاد است. ${Math.ceil(lockMs/1000)} ثانیه بعد دوباره تلاش کنید.`);
+        }else showAlert("رمز اشتباه است",`رمز واردشده صحیح نیست. تلاش باقی‌مانده: ${PASSWORD_LOCK_THRESHOLD-failures}`);
       }
-    }catch(e){Alert.alert("خطای ورود","بررسی رمز انجام نشد: "+String(e));}
+    }catch(e){showAlert("خطای ورود","بررسی رمز انجام نشد: "+String(e));}
     finally{unlockBusy.current=false;setUnlocking(false);}
   }
 
   async function biometric() {
     const compatible = await LocalAuthentication.hasHardwareAsync();
     const enrolled = await LocalAuthentication.isEnrolledAsync();
-    if (!compatible || !enrolled) return Alert.alert("اثر انگشت", "قابلیت اثر انگشت روی گوشی فعال نیست.");
+    if (!compatible || !enrolled) return showAlert("اثر انگشت", "قابلیت اثر انگشت روی گوشی فعال نیست.");
     const result = await LocalAuthentication.authenticateAsync({ promptMessage: "باز کردن مدیریت سالن", cancelLabel: "انصراف" });
     if (result.success) { setPassword(""); setLocked(false); }
   }
 
   function saveCustomer() {
-    if (!name.trim()) return Alert.alert("اطلاعات ناقص", "نام مشتری را وارد کنید.");
+    if (!name.trim()) return showAlert("اطلاعات ناقص", "نام مشتری را وارد کنید.");
     if (editCustomerId !== null) {
       db.runSync("UPDATE customers SET name=?, phone=?, note=? WHERE id=?", name.trim(), phone.trim(), note.trim(), editCustomerId);
       clearForm(); setModal(null); refresh();
-      Alert.alert("ویرایش انجام شد", "مشخصات مشتری به‌روزرسانی شد.");
+      showAlert("ویرایش انجام شد", "مشخصات مشتری به‌روزرسانی شد.");
       return;
     }
     db.runSync("INSERT INTO customers (name,phone,note) VALUES (?,?,?)", name.trim(), phone.trim(), note.trim());
@@ -503,11 +514,11 @@ export default function App() {
     } else { setModal(null); }
   }
   function saveService() {
-    if (!serviceTitle.trim()) return Alert.alert("اطلاعات ناقص", "نام نوع خدمات را وارد کنید.");
+    if (!serviceTitle.trim()) return showAlert("اطلاعات ناقص", "نام نوع خدمات را وارد کنید.");
     if (editServiceId !== null) {
       db.runSync("UPDATE services SET title=?, duration=? WHERE id=?", serviceTitle.trim(), Math.max(1, Number(duration)||60), editServiceId);
       clearForm(); setModal(null); refresh();
-      Alert.alert("ویرایش انجام شد", "اطلاعات خدمت به‌روزرسانی شد.");
+      showAlert("ویرایش انجام شد", "اطلاعات خدمت به‌روزرسانی شد.");
       return;
     }
     db.runSync("INSERT INTO services (title,price,duration) VALUES (?,?,?)", serviceTitle.trim(), 0, Math.max(1, Number(duration)||60));
@@ -525,34 +536,34 @@ export default function App() {
   }
   function deleteCustomer(c: Customer) {
     const linked=db.getFirstSync<{count:number}>("SELECT COUNT(*) AS count FROM appointments WHERE customer_id=?",c.id)?.count||0;
-    if (linked>0) return Alert.alert("امکان حذف نیست", "برای حفظ سوابق نوبت‌ها و پرداخت‌ها، ابتدا نوبت‌های مرتبط را تعیین تکلیف کنید. می‌توانید مشخصات مشتری را ویرایش کنید.");
-    Alert.alert("حذف مشتری", "آیا از حذف «"+c.name+"» مطمئن هستید؟", [
+    if (linked>0) return showAlert("امکان حذف نیست", "برای حفظ سوابق نوبت‌ها و پرداخت‌ها، ابتدا نوبت‌های مرتبط را تعیین تکلیف کنید. می‌توانید مشخصات مشتری را ویرایش کنید.");
+    showAlert("حذف مشتری", "آیا از حذف «"+c.name+"» مطمئن هستید؟", [
       {text:"انصراف",style:"cancel"},
       {text:"حذف",style:"destructive",onPress:()=>{db.runSync("DELETE FROM customers WHERE id=?",c.id);refresh();}}
     ]);
   }
   function deleteService(v: Service) {
     const linked=db.getFirstSync<{count:number}>("SELECT COUNT(*) AS count FROM appointments WHERE service_id=?",v.id)?.count||0;
-    if (linked>0) return Alert.alert("امکان حذف نیست", "این خدمت در سوابق نوبت‌ها استفاده شده است. برای حفظ تاریخچه، ابتدا نوبت‌های مرتبط را تعیین تکلیف کنید.");
-    Alert.alert("حذف خدمت", "آیا از حذف خدمت «"+v.title+"» مطمئن هستید؟", [
+    if (linked>0) return showAlert("امکان حذف نیست", "این خدمت در سوابق نوبت‌ها استفاده شده است. برای حفظ تاریخچه، ابتدا نوبت‌های مرتبط را تعیین تکلیف کنید.");
+    showAlert("حذف خدمت", "آیا از حذف خدمت «"+v.title+"» مطمئن هستید؟", [
       {text:"انصراف",style:"cancel"},
       {text:"حذف",style:"destructive",onPress:()=>{db.runSync("DELETE FROM services WHERE id=?",v.id);refresh();}}
     ]);
   }
   async function saveAppointment() {
-    if (!customerId || !serviceId || !date.trim() || !time.trim()) return Alert.alert("اطلاعات ناقص", "مشتری، نوع خدمات، تاریخ و ساعت را انتخاب کنید.");
+    if (!customerId || !serviceId || !date.trim() || !time.trim()) return showAlert("اطلاعات ناقص", "مشتری، نوع خدمات، تاریخ و ساعت را انتخاب کنید.");
     const selectedAt=new Date(date.trim()+"T"+time.trim()+":00");
-    if(!Number.isFinite(selectedAt.getTime()) || selectedAt.getTime()<=Date.now()) return Alert.alert("زمان گذشته", "ثبت یا ویرایش نوبت در زمان گذشته امکان‌پذیر نیست. لطفاً ساعت فعلی یا یک زمان آینده را انتخاب کنید.");
+    if(!Number.isFinite(selectedAt.getTime()) || selectedAt.getTime()<=Date.now()) return showAlert("زمان گذشته", "ثبت یا ویرایش نوبت در زمان گذشته امکان‌پذیر نیست. لطفاً ساعت فعلی یا یک زمان آینده را انتخاب کنید.");
     const selectedDuration=Math.max(30,services.find(v=>String(v.id)===serviceId)?.duration||60);
     const start=toMinutes(time), end=start+selectedDuration;
     const conflict=appointments.some(a=>a.id!==editAppointmentId&&a.date===date&&a.status!=="لغو"&&start<toMinutes(a.time)+Math.max(30,a.duration||60)&&end>toMinutes(a.time));
-    if(conflict) return Alert.alert("تداخل نوبت", "این بازه زمانی با نوبت دیگری تداخل دارد. لطفاً ساعت آزاد دیگری انتخاب کنید.");
+    if(conflict) return showAlert("تداخل نوبت", "این بازه زمانی با نوبت دیگری تداخل دارد. لطفاً ساعت آزاد دیگری انتخاب کنید.");
     if(editAppointmentId!==null){
       db.runSync("UPDATE appointments SET customer_id=?,service_id=?,date=?,time=? WHERE id=?",Number(customerId),Number(serviceId),date.trim(),time.trim(),editAppointmentId);
       const savedAppointment=db.getFirstSync<Appointment>(`SELECT a.*, c.name customer_name, c.phone, s.title service_title FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN services s ON s.id=a.service_id WHERE a.id=?`,editAppointmentId);
       if(savedAppointment) await scheduleAppointmentReminders(savedAppointment);
       clearForm(); setModal(null); refresh();
-      Alert.alert("ویرایش انجام شد","اطلاعات نوبت با موفقیت به‌روزرسانی شد.");
+      showAlert("ویرایش انجام شد","اطلاعات نوبت با موفقیت به‌روزرسانی شد.");
       return;
     }
     db.runSync("INSERT INTO appointments (customer_id,service_id,date,time,price) VALUES (?,?,?,?,0)", Number(customerId), Number(serviceId), date.trim(), time.trim());
@@ -561,7 +572,7 @@ export default function App() {
     if(savedAppointment) await scheduleAppointmentReminders(savedAppointment);
     clearForm(); setModal(null); refresh();
     if(savedAppointment?.phone) setSmsConfirmAppointment(savedAppointment);
-    Alert.alert("نوبت ثبت شد", "نوبت با موفقیت ثبت شد.");
+    showAlert("نوبت ثبت شد", "نوبت با موفقیت ثبت شد.");
   }
   function editAppointment(a: Appointment) {
     setEditAppointmentId(a.id); setEditCustomerId(null); setEditServiceId(null);
@@ -571,12 +582,12 @@ export default function App() {
     setWeekOffset(dayDiff); setModal("appointment");
   }
   function deleteAppointment(a: Appointment) {
-    Alert.alert("حذف نوبت","نوبت «"+(a.customer_name||"مشتری")+"» در تاریخ "+jalaliDate(a.date)+" ساعت "+a.time+" حذف شود؟\nسوابق دریافتی مربوط به این نوبت نیز حذف خواهد شد.",[
+    showAlert("حذف نوبت","نوبت «"+(a.customer_name||"مشتری")+"» در تاریخ "+jalaliDate(a.date)+" ساعت "+a.time+" حذف شود؟\nسوابق دریافتی مربوط به این نوبت نیز حذف خواهد شد.",[
       {text:"انصراف",style:"cancel"},
       {text:"حذف نوبت",style:"destructive",onPress:async()=>{
         await cancelAppointmentReminders(a.id);
         db.withTransactionSync(()=>{db.runSync("DELETE FROM payments WHERE appointment_id=?",a.id);db.runSync("DELETE FROM appointment_reminders WHERE appointment_id=?",a.id);db.runSync("DELETE FROM appointments WHERE id=?",a.id);});
-        refresh(); Alert.alert("حذف شد","نوبت و سوابق مالی مرتبط با آن حذف شدند.");
+        refresh(); showAlert("حذف شد","نوبت و سوابق مالی مرتبط با آن حذف شدند.");
       }}
     ]);
   }
@@ -596,8 +607,8 @@ export default function App() {
     const amount=Math.max(0,parseAmount(paymentAmount));
     const selectedPayment=editPaymentId===null?null:paymentHistory.find(p=>p.id===editPaymentId)||null;
     const previousPaid=Math.max(0,(Number(paymentAppointment.paid_total)||0)-(selectedPayment?.amount||0));
-    if(total<=0) return Alert.alert("هزینه نامعتبر","هزینه نهایی خدمات باید بیشتر از صفر باشد.");
-    if(previousPaid+amount>total) return Alert.alert("مبلغ دریافتی بیشتر از هزینه است","مجموع دریافتی جدید و قبلی نباید از هزینه نهایی خدمات بیشتر باشد.");
+    if(total<=0) return showAlert("هزینه نامعتبر","هزینه نهایی خدمات باید بیشتر از صفر باشد.");
+    if(previousPaid+amount>total) return showAlert("مبلغ دریافتی بیشتر از هزینه است","مجموع دریافتی جدید و قبلی نباید از هزینه نهایی خدمات بیشتر باشد.");
     const completedAt=completedHour+":"+completedMinute;
     db.withTransactionSync(()=>{
       if(editPaymentId!==null){
@@ -608,19 +619,19 @@ export default function App() {
     });
     setModal(null); setPaymentAppointment(null); setPaymentHistory([]); setEditPaymentId(null); refresh();
     const balance=Math.max(0,total-previousPaid-amount);
-    Alert.alert(editPaymentId!==null?"ویرایش شد":"ثبت شد",balance===0?"هزینه خدمات به‌طور کامل تسویه شد.":"اتمام کار ثبت شد. مانده بدهی: "+money(balance));
+    showAlert(editPaymentId!==null?"ویرایش شد":"ثبت شد",balance===0?"هزینه خدمات به‌طور کامل تسویه شد.":"اتمام کار ثبت شد. مانده بدهی: "+money(balance));
   }
   function saveExpense() {
     const title=expenseTitle.trim(); const amount=parseAmount(expenseAmount);
-    if(!title) return Alert.alert("عنوان هزینه","عنوان هزینه را انتخاب یا وارد کنید.");
-    if(amount<=0) return Alert.alert("مبلغ نامعتبر","مبلغ هزینه باید بیشتر از صفر باشد.");
+    if(!title) return showAlert("عنوان هزینه","عنوان هزینه را انتخاب یا وارد کنید.");
+    if(amount<=0) return showAlert("مبلغ نامعتبر","مبلغ هزینه باید بیشتر از صفر باشد.");
     const gregorianDate=jalaliToGregorianISO(expenseDate);
-    if(!gregorianDate) return Alert.alert("تاریخ نامعتبر","تاریخ شمسی را به شکل ۱۴۰۵/۰۹/۲۱ وارد کنید.");
+    if(!gregorianDate) return showAlert("تاریخ نامعتبر","تاریخ شمسی را به شکل ۱۴۰۵/۰۹/۲۱ وارد کنید.");
     db.withTransactionSync(()=>{db.runSync("INSERT OR IGNORE INTO expense_categories (title) VALUES (?)",title);if(editExpenseId!==null) db.runSync("UPDATE expenses SET title=?,amount=?,date=?,note=? WHERE id=?",title,amount,gregorianDate,expenseNote.trim(),editExpenseId);else db.runSync("INSERT INTO expenses (title,amount,date,note) VALUES (?,?,?,?)",title,amount,gregorianDate,expenseNote.trim());});
     setExpenseTitle("");setExpenseAmount("");setExpenseDate(jalaliToday());setExpenseNote("");setExpenseDropdownOpen(false);setEditExpenseId(null);setModal(null);refresh();
   }
   function editExpense(item:Expense){setEditExpenseId(item.id);setExpenseTitle(item.title);setExpenseAmount(formatAmountInput(String(item.amount)));setExpenseDate(jalaliDate(item.date,{year:"numeric",month:"2-digit",day:"2-digit"}).replace(/\u200f/g,"").replace(/\u200e/g,"").replace(/-/g,"/"));setExpenseNote(item.note||"");setExpenseDropdownOpen(false);setModal("expense");}
-  function deleteExpense(item:Expense){Alert.alert("حذف هزینه","هزینه «"+item.title+"» حذف شود؟",[{text:"انصراف",style:"cancel"},{text:"حذف",style:"destructive",onPress:()=>{db.runSync("DELETE FROM expenses WHERE id=?",item.id);refresh();}}]);}
+  function deleteExpense(item:Expense){showAlert("حذف هزینه","هزینه «"+item.title+"» حذف شود؟",[{text:"انصراف",style:"cancel"},{text:"حذف",style:"destructive",onPress:()=>{db.runSync("DELETE FROM expenses WHERE id=?",item.id);refresh();}}]);}
 
   function clearForm() {
     setName(""); setPhone(""); setNote(""); setServiceTitle(""); setPrice(""); setDuration("60");
@@ -641,7 +652,7 @@ export default function App() {
     let permission=await Notifications.getPermissionsAsync();
     if(!permission.granted) permission=await Notifications.requestPermissionsAsync();
     if(!permission.granted) {
-      Alert.alert("اجازه اعلان لازم است","برای یادآوری نوبت‌ها، اجازه اعلان را برای نوبتیک فعال کنید.");
+      showAlert("اجازه اعلان لازم است","برای یادآوری نوبت‌ها، اجازه اعلان را برای نوبتیک فعال کنید.");
       return;
     }
     if(Platform.OS==="android") {
@@ -673,10 +684,10 @@ export default function App() {
     if(value) {
       const upcoming=appointments.filter(a=>a.status!=="لغو"&&a.status!=="انجام‌شده"&&new Date(a.date+"T"+a.time+":00").getTime()>Date.now());
       for(const appointment of upcoming) await scheduleAppointmentReminders(appointment);
-      Alert.alert("یادآور فعال شد","یادآورهای نوبت‌های آینده تنظیم شدند.");
+      showAlert("یادآور فعال شد","یادآورهای نوبت‌های آینده تنظیم شدند.");
     } else {
       for(const appointment of appointments) await cancelAppointmentReminders(appointment.id);
-      Alert.alert("یادآور غیرفعال شد","یادآورهای زمان‌بندی‌شده لغو شدند.");
+      showAlert("یادآور غیرفعال شد","یادآورهای زمان‌بندی‌شده لغو شدند.");
     }
   }
 
@@ -699,31 +710,31 @@ export default function App() {
   }
 
   async function saveSmsTemplate() {
-    if(!smsTemplateDraft.trim()) return Alert.alert("متن پیامک خالی است","لطفاً متن پیامک را وارد کنید.");
+    if(!smsTemplateDraft.trim()) return showAlert("متن پیامک خالی است","لطفاً متن پیامک را وارد کنید.");
     try {
       const value=smsTemplateDraft.trim();
       await SecureStore.setItemAsync("salon_sms_template",value);
       setSmsTemplate(value);
       setSmsTemplateOpen(false);
       for(const appointment of appointments.filter(a=>a.status!=="لغو"&&a.status!=="انجام‌شده")) await scheduleAppointmentReminders(appointment,reminderOffsets,value);
-      Alert.alert("ذخیره شد","متن دلخواه پیامک ذخیره شد و یادآورهای آینده به‌روزرسانی شدند.");
-    } catch(e) { Alert.alert("خطا در ذخیره متن پیامک",String(e)); }
+      showAlert("ذخیره شد","متن دلخواه پیامک ذخیره شد و یادآورهای آینده به‌روزرسانی شدند.");
+    } catch(e) { showAlert("خطا در ذخیره متن پیامک",String(e)); }
   }
 
   async function sendReminder(a: Appointment) {
     if (!a.phone) return;
     const message = buildSmsMessage(a);
     const available = await SMS.isAvailableAsync();
-    if (!available) return Alert.alert("پیامک در دسترس نیست", "امکان ارسال پیامک روی این دستگاه فراهم نیست.");
+    if (!available) return showAlert("پیامک در دسترس نیست", "امکان ارسال پیامک روی این دستگاه فراهم نیست.");
     const result = await SMS.sendSMSAsync([a.phone], message);
-    if (Platform.OS==="android") Alert.alert("پیامک آماده شد", "متن پیامک با تاریخ شمسی در برنامه پیامک باز شد. برای ارسال نهایی، دکمه ارسال را در همان برنامه بزنید.");
-    else if (result.result === "sent") Alert.alert("پیامک", "پیامک ارسال شد.");
-    else Alert.alert("پیامک", "ارسال پیامک لغو شد.");
+    if (Platform.OS==="android") showAlert("پیامک آماده شد", "متن پیامک با تاریخ شمسی در برنامه پیامک باز شد. برای ارسال نهایی، دکمه ارسال را در همان برنامه بزنید.");
+    else if (result.result === "sent") showAlert("پیامک", "پیامک ارسال شد.");
+    else showAlert("پیامک", "ارسال پیامک لغو شد.");
   }
   async function sendSalonInfoToCustomer(customer: Customer, requestedType?: "card"|"location") {
     const shareType=requestedType || salonInfoShareType;
     const phoneNumber = customer.phone?.trim();
-    if (!phoneNumber) return Alert.alert("شماره تماس موجود نیست", "برای این مشتری شماره تلفن ثبت نشده است.");
+    if (!phoneNumber) return showAlert("شماره تماس موجود نیست", "برای این مشتری شماره تلفن ثبت نشده است.");
     let message = "";
     const [savedAddress,savedCard,savedOwner,savedMapLink]=await Promise.all([
       SecureStore.getItemAsync("salon_profile_address"),
@@ -737,27 +748,27 @@ export default function App() {
     const mapLink=(salonMapLink.trim()||savedMapLink||"").trim();
     if (shareType === "card") {
       const digits = cardValue.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^0-9]/g, "");
-      if (digits.length !== 16) return Alert.alert("شماره کارت ثبت نشده", "شماره کارت ۱۶ رقمی را در تنظیمات ← مشخصات سالن وارد و ذخیره کنید.");
+      if (digits.length !== 16) return showAlert("شماره کارت ثبت نشده", "شماره کارت ۱۶ رقمی را در تنظیمات ← مشخصات سالن وارد و ذخیره کنید.");
       const accountOwner=ownerValue;
-      if(!accountOwner) return Alert.alert("نام صاحب حساب ثبت نشده", "نام صاحب حساب را در اطلاعات سالن وارد کنید.");
+      if(!accountOwner) return showAlert("نام صاحب حساب ثبت نشده", "نام صاحب حساب را در اطلاعات سالن وارد کنید.");
       const bank=iranianBankName(digits);
       message = "مشتری گرامی " + customer.name + "، جهت پرداخت هزینه خدمات سالن " + salonName + " می‌توانید مبلغ را به حساب زیر واریز کنید:\nبانک: " + bank + "\nشماره کارت: " + digits + "\nبه نام: " + accountOwner;
     } else if (shareType === "location") {
-      if (!address || !/^https?:\/\//i.test(mapLink)) return Alert.alert("آدرس یا لوکیشن ثبت نشده", "آدرس کامل و لینک اشتراک‌گذاری نقشه را در تنظیمات ← مشخصات سالن وارد و ذخیره کنید.");
+      if (!address || !/^https?:\/\//i.test(mapLink)) return showAlert("آدرس یا لوکیشن ثبت نشده", "آدرس کامل و لینک اشتراک‌گذاری نقشه را در تنظیمات ← مشخصات سالن وارد و ذخیره کنید.");
       message = "مشتری گرامی " + customer.name + "، آدرس سالن " + salonName + ":\n" + address + "\nموقعیت مکانی روی نقشه:\n" + mapLink;
     } else return;
     try {
-      if (!(await SMS.isAvailableAsync())) return Alert.alert("پیامک در دسترس نیست", "امکان باز کردن برنامه پیامک روی این دستگاه فراهم نیست.");
+      if (!(await SMS.isAvailableAsync())) return showAlert("پیامک در دسترس نیست", "امکان باز کردن برنامه پیامک روی این دستگاه فراهم نیست.");
       const result = await SMS.sendSMSAsync([phoneNumber], message);
-      if (Platform.OS==="android") Alert.alert("پیامک آماده شد", "متن اطلاعات سالن در برنامه پیامک باز شد. برای ارسال نهایی، دکمه ارسال را در همان برنامه بزنید.");
-      else if (result.result === "sent") Alert.alert("پیامک", "پیام برای مشتری ارسال شد.");
-      else Alert.alert("پیامک", "ارسال پیامک لغو شد.");
-    } catch (e) { Alert.alert("خطا در ارسال", String(e)); }
+      if (Platform.OS==="android") showAlert("پیامک آماده شد", "متن اطلاعات سالن در برنامه پیامک باز شد. برای ارسال نهایی، دکمه ارسال را در همان برنامه بزنید.");
+      else if (result.result === "sent") showAlert("پیامک", "پیام برای مشتری ارسال شد.");
+      else showAlert("پیامک", "ارسال پیامک لغو شد.");
+    } catch (e) { showAlert("خطا در ارسال", String(e)); }
     finally { setSalonInfoShareType(null); }
   }
 
   async function saveSalonProfile() {
-    if (!salonName.trim()) return Alert.alert("نام سالن الزامی است", "لطفاً نام سالن را وارد کنید.");
+    if (!salonName.trim()) return showAlert("نام سالن الزامی است", "لطفاً نام سالن را وارد کنید.");
     try {
       await Promise.all([
         SecureStore.setItemAsync("salon_profile_name", salonName.trim()),
@@ -769,21 +780,21 @@ export default function App() {
         SecureStore.setItemAsync("salon_profile_map_link", salonMapLink.trim())
       ]);
       setProfileEditing(false);
-      Alert.alert("ذخیره شد", "مشخصات سالن با موفقیت ذخیره شد.");
+      showAlert("ذخیره شد", "مشخصات سالن با موفقیت ذخیره شد.");
     } catch (e) {
-      Alert.alert("خطا", "ذخیره مشخصات سالن انجام نشد: " + String(e));
+      showAlert("خطا", "ذخیره مشخصات سالن انجام نشد: " + String(e));
     }
   }
 
   async function deleteSalonProfile() {
-    Alert.alert("حذف مشخصات سالن", "اطلاعات ثبت‌شده سالن از این گوشی حذف شود؟ سوابق مشتریان و نوبت‌ها حذف نمی‌شوند.", [
+    showAlert("حذف مشخصات سالن", "اطلاعات ثبت‌شده سالن از این گوشی حذف شود؟ سوابق مشتریان و نوبت‌ها حذف نمی‌شوند.", [
       {text:"انصراف",style:"cancel"},
       {text:"حذف مشخصات",style:"destructive",onPress:async()=>{
         const keys=["salon_profile_name","salon_profile_manager","salon_profile_address","salon_profile_card_number","salon_profile_account_name","salon_profile_map_link"];
         await Promise.all(keys.map(key=>SecureStore.deleteItemAsync(key)));
         setSalonName("");setManagerName("");setSalonPhone("");setSalonAddress("");setSalonCardNumber("");setSalonAccountName("");setSalonMapLink("");
         setProfileEditing(false);
-        Alert.alert("حذف شد","مشخصات سالن حذف شد؛ برای ثبت اطلاعات جدید دوباره وارد همین بخش شوید.");
+        showAlert("حذف شد","مشخصات سالن حذف شد؛ برای ثبت اطلاعات جدید دوباره وارد همین بخش شوید.");
       }}
     ]);
   }
@@ -801,8 +812,8 @@ export default function App() {
       const uri=FileSystem.cacheDirectory+`salon-reports-${Date.now()}.${extension}`;
       await FileSystem.writeAsStringAsync(uri,"\uFEFF"+content,{encoding:FileSystem.EncodingType.UTF8});
       if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(uri,{mimeType:format==="html"?"text/html":"application/vnd.ms-excel",dialogTitle:format==="html"?"خروجی گزارش HTML":"خروجی گزارش Excel"});
-      else Alert.alert("گزارش آماده شد","فایل در مسیر "+uri+" ذخیره شد.");
-    } catch(e) { Alert.alert("خطا در تهیه گزارش",String(e)); }
+      else showAlert("گزارش آماده شد","فایل در مسیر "+uri+" ذخیره شد.");
+    } catch(e) { showAlert("خطا در تهیه گزارش",String(e)); }
   }
 
   async function backup() {
@@ -834,9 +845,9 @@ export default function App() {
       await FileSystem.writeAsStringAsync(uri, json, { encoding: FileSystem.EncodingType.UTF8 });
       const info = await FileSystem.getInfoAsync(uri);
       if (!info.exists || !info.size) throw new Error("فایل پشتیبان ساخته نشد؛ فضای ذخیره‌سازی گوشی را بررسی کنید.");
-      Alert.alert("پشتیبان‌گیری موفق", "نسخه پشتیبان در حافظه داخلی نوبتیک ذخیره شد.\n" + fileName);
+      showAlert("پشتیبان‌گیری موفق", "نسخه پشتیبان در حافظه داخلی نوبتیک ذخیره شد.\n" + fileName);
     } catch (e) {
-      Alert.alert("خطا در پشتیبان‌گیری", e instanceof Error ? e.message : String(e));
+      showAlert("خطا در پشتیبان‌گیری", e instanceof Error ? e.message : String(e));
     } finally {
       setBackupBusy(false);
     }
@@ -869,7 +880,7 @@ export default function App() {
       if (!plain) throw new Error("فایل پشتیبان قابل خواندن نیست یا رمز فایل قدیمی اشتباه است.");
       const data = JSON.parse(plain) as { salonProfile?: {name?:string;manager?:string;phone?:string;address?:string;cardNumber?:string;accountName?:string;mapLink?:string}; customers: Customer[]; services: Service[]; appointments: Appointment[]; payments?: {id:number;appointment_id:number;amount:number;method:string;paid_at:string}[]; expenses?: Expense[]; expenseCategories?: {id:number;title:string}[] };
       if (!Array.isArray(data.customers) || !Array.isArray(data.services) || !Array.isArray(data.appointments)) throw new Error("ساختار فایل پشتیبان معتبر نیست.");
-      Alert.alert("تأیید بازیابی", "اطلاعات فعلی با اطلاعات فایل پشتیبان جایگزین می‌شود. ادامه می‌دهید؟", [
+      showAlert("تأیید بازیابی", "اطلاعات فعلی با اطلاعات فایل پشتیبان جایگزین می‌شود. ادامه می‌دهید؟", [
         { text: "انصراف", style: "cancel" },
         { text: "بازیابی", style: "destructive", onPress: () => {
           try {
@@ -894,14 +905,14 @@ export default function App() {
               setSalonName(profile.name||""); setManagerName(profile.manager||""); setSalonPhone(profile.phone||""); setSalonAddress(profile.address||""); setSalonCardNumber(profile.cardNumber||""); setSalonMapLink(profile.mapLink||"");
               Promise.all([
                 SecureStore.setItemAsync("salon_profile_name",profile.name||""), SecureStore.setItemAsync("salon_profile_manager",profile.manager||""), SecureStore.setItemAsync("salon_profile_phone",profile.phone||""), SecureStore.setItemAsync("salon_profile_address",profile.address||""), SecureStore.setItemAsync("salon_profile_card_number",profile.cardNumber||""), SecureStore.setItemAsync("salon_profile_account_name",profile.accountName||""), SecureStore.setItemAsync("salon_profile_map_link",profile.mapLink||"")
-              ]).catch(e=>Alert.alert("هشدار", "اطلاعات سالن بازیابی شد اما ذخیره پروفایل کامل نشد: "+String(e)));
+              ]).catch(e=>showAlert("هشدار", "اطلاعات سالن بازیابی شد اما ذخیره پروفایل کامل نشد: "+String(e)));
             }
             refresh();
-            Alert.alert("بازیابی انجام شد", "اطلاعات پشتیبان با موفقیت بازیابی شد.");
-          } catch (e) { Alert.alert("خطا در بازیابی", String(e)); }
+            showAlert("بازیابی انجام شد", "اطلاعات پشتیبان با موفقیت بازیابی شد.");
+          } catch (e) { showAlert("خطا در بازیابی", String(e)); }
         }}
       ]);
-    } catch (e) { Alert.alert("خطا در بازیابی", e instanceof Error ? e.message : String(e)); }
+    } catch (e) { showAlert("خطا در بازیابی", e instanceof Error ? e.message : String(e)); }
   }
 
   const today = localISO(new Date());
@@ -937,7 +948,7 @@ export default function App() {
 
 
 
-  if (!ready) return <SafeAreaView style={s.center}><Text style={s.brand}>در حال آماده‌سازی سالن...</Text></SafeAreaView>;
+  if (!ready || !fontsLoaded) return <SafeAreaView style={s.center}><Text style={s.brand}>در حال آماده‌سازی سالن...</Text></SafeAreaView>;
   if (trialExpired && !activated) return <SafeAreaView style={s.lockScreen}><KeyboardAvoidingView behavior={Platform.OS==="ios"?"padding":"height"} style={{flex:1,width:"100%"}}><ScrollView contentContainerStyle={{flexGrow:1,justifyContent:"center",paddingVertical:24}} keyboardShouldPersistTaps="handled">
     <StatusBar barStyle="light-content" />
     <Image source={require("./assets/salon-icon.png")} style={s.lockLogo} resizeMode="contain" />
@@ -947,10 +958,10 @@ export default function App() {
     <TextInput style={[s.lockInput,{marginTop:12}]} value={activationCode} onChangeText={setActivationCode} placeholder="کد فعال‌سازی" placeholderTextColor="#B9A9C9" autoCapitalize="characters" />
     <TouchableOpacity style={s.primaryWide} onPress={async()=>{
       const normalized=activationPhone.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^0-9]/g,"");
-      if(normalized.length<10) return Alert.alert("شماره نامعتبر","شماره تلفن مدیر را کامل وارد کنید.");
-      if(!verifySalonLicense(activationCode,deviceId,activationPhone)) return Alert.alert("کد نامعتبر","این کد برای شناسه این گوشی و شماره مدیر صادر نشده است.");
+      if(normalized.length<10) return showAlert("شماره نامعتبر","شماره تلفن مدیر را کامل وارد کنید.");
+      if(!verifySalonLicense(activationCode,deviceId,activationPhone)) return showAlert("کد نامعتبر","این کد برای شناسه این گوشی و شماره مدیر صادر نشده است.");
       await Promise.all([SecureStore.setItemAsync("salon_activation_license",activationCode.trim()),SecureStore.setItemAsync("salon_profile_phone",activationPhone.trim()),SecureStore.setItemAsync("salon_license_phone",activationPhone.trim())]);
-      setSalonPhone(activationPhone.trim());setActivated(true);Alert.alert("فعال‌سازی موفق","برنامه برای این گوشی و مدیر فعال شد.");
+      setSalonPhone(activationPhone.trim());setActivated(true);showAlert("فعال‌سازی موفق","برنامه برای این گوشی و مدیر فعال شد.");
     }}><Text style={s.primaryText}>فعال‌سازی برنامه</Text></TouchableOpacity>
     <Text selectable style={s.lockProfileText}>شناسه دستگاه: {deviceId}</Text>
     <Text style={s.lockProfileText}>برای دریافت کد اختصاصی، شناسه دستگاه و شماره مدیر را به صادرکننده لایسنس بدهید.</Text>
@@ -970,7 +981,7 @@ export default function App() {
   return <SafeAreaView style={s.safe}>
     <StatusBar barStyle="dark-content" backgroundColor={BG} />
 
-    <View style={s.header}><TouchableOpacity style={s.menuButton} onPress={()=>setDrawerOpen(true)} accessibilityLabel="باز کردن منو"><Text style={s.menuButtonText}>☰</Text></TouchableOpacity><View style={s.headerHeading}><Text style={s.headerTitle}>نوبتیک</Text><Text style={s.headerSubtitle}>مدیریت هوشمند سالن زیبایی</Text></View><TouchableOpacity style={s.avatar} onPress={() => setTab("settings")} accessibilityLabel="تنظیمات سالن"><Image source={require("./assets/salon-icon.png")} style={s.headerLogo} resizeMode="contain" /></TouchableOpacity></View>
+    <View style={s.header}><TouchableOpacity style={s.menuButton} onPress={()=>setDrawerOpen(true)} accessibilityLabel="باز کردن منو"><MaterialIcons name="menu" size={25} color={PURPLE}/></TouchableOpacity><View style={s.headerHeading}><Text style={s.headerTitle}>نوبتیک</Text><Text style={s.headerSubtitle}>مدیریت هوشمند سالن زیبایی</Text></View><TouchableOpacity style={s.avatar} onPress={() => setTab("settings")} accessibilityLabel="تنظیمات سالن"><Image source={require("./assets/salon-icon.png")} style={s.headerLogo} resizeMode="contain" /></TouchableOpacity></View>
     <ScrollView contentContainerStyle={s.content}>
       {tab === "home" && <>
         <View style={[s.hero,s.heroCentered]}><Text style={s.heroSmall}>برنامه نوبت‌دهی و مدیریت سالن</Text><Text style={s.heroTitle}>نوبت‌های امروز</Text><Text style={s.heroDate}>{liveNow.toLocaleDateString("en-GB", { weekday:"long", year:"numeric", month:"long", day:"numeric" })}  •  {liveNow.toLocaleTimeString("fa-IR",{hour:"2-digit",minute:"2-digit",second:"2-digit"})}</Text><Text style={s.heroJalaliDate}>{liveNow.toLocaleDateString("fa-IR-u-ca-persian", { weekday:"long", year:"numeric", month:"long", day:"numeric" })}</Text></View>
@@ -1045,7 +1056,7 @@ export default function App() {
     </ScrollView>
     <View style={s.navOuter}><View style={s.navFloating}><TouchableOpacity style={s.navItem} onPress={()=>setTab("home")}><Text style={[s.navIcon,tab==="home"&&s.navActive]}>⌂</Text><Text style={[s.navLabel,tab==="home"&&s.navActive]}>خانه</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("appointments")}><Text style={[s.navIcon,tab==="appointments"&&s.navActive]}>◷</Text><Text style={[s.navLabel,tab==="appointments"&&s.navActive]}>نوبت‌ها</Text></TouchableOpacity><TouchableOpacity style={s.navAdd} onPress={()=>{setEditAppointmentId(null);setCustomerId("");setServiceId("");setDate(localISO(new Date()));setTime("");setModal("appointment");}}><Text style={s.navAddIcon}>＋</Text><Text style={s.navAddLabel}>ثبت نوبت</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("customers")}><Text style={[s.navIcon,tab==="customers"&&s.navActive]}>♙</Text><Text style={[s.navLabel,tab==="customers"&&s.navActive]}>مشتریان</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("settings")}><Text style={[s.navIcon,tab==="settings"&&s.navActive]}>⚙</Text><Text style={[s.navLabel,tab==="settings"&&s.navActive]}>پروفایل</Text></TouchableOpacity></View></View>
 
-    {drawerOpen && <View style={s.drawerLayer}><TouchableOpacity style={s.drawerScrim} activeOpacity={1} onPress={()=>setDrawerOpen(false)}/><View style={s.drawerPanel}><View style={s.drawerBrand}><Image source={require("./assets/salon-icon.png")} style={s.drawerLogo} resizeMode="contain"/><Text style={s.drawerTitle}>نوبتیک</Text><Text style={s.drawerCaption}>مدیریت حرفه‌ای سالن زیبایی</Text></View>{([{key:"services",icon:"✧",label:"خدمات سالن"},{key:"finance",icon:"﷼",label:"امور مالی"},{key:"reports",icon:"▤",label:"گزارش‌ها"},{key:"about",icon:"ⓘ",label:"درباره نوبتیک"},{key:"settings",icon:"⚙",label:"تنظیمات و امنیت"}] as const).map(item=><TouchableOpacity key={item.key} style={s.drawerItem} onPress={()=>{setTab(item.key);setDrawerOpen(false);}}><Text style={s.drawerItemIcon}>{item.icon}</Text><Text style={s.drawerItemText}>{item.label}</Text></TouchableOpacity>)}<TouchableOpacity style={s.drawerItem} onPress={()=>{setEditExpenseId(null);setExpenseTitle("");setExpenseAmount("");setExpenseDate(jalaliToday());setExpenseNote("");setExpenseDropdownOpen(false);setModal("expense");setDrawerOpen(false);}}><Text style={s.drawerItemIcon}>＋</Text><Text style={s.drawerItemText}>ثبت هزینه جدید</Text></TouchableOpacity><View style={s.drawerFoot}><Text style={s.drawerFootText}>اطلاعات شما به‌صورت آفلاین روی دستگاه نگهداری می‌شود.</Text></View></View></View>}
+    {drawerOpen && <View style={s.drawerLayer}><TouchableOpacity style={s.drawerScrim} activeOpacity={1} onPress={()=>setDrawerOpen(false)}/><View style={s.drawerPanel}><View style={s.drawerBrand}><Image source={require("./assets/salon-icon.png")} style={s.drawerLogo} resizeMode="contain"/><Text style={s.drawerTitle}>نوبتیک</Text><Text style={s.drawerSalon}>{salonName||"نام سالن ثبت نشده است"}</Text><Text style={s.drawerCaption}>مدیریت حرفه‌ای سالن زیبایی</Text></View>{([{key:"services",icon:"✧",label:"خدمات سالن"},{key:"finance",icon:"﷼",label:"امور مالی"},{key:"reports",icon:"▤",label:"گزارش‌ها"},{key:"about",icon:"ⓘ",label:"درباره نوبتیک"},{key:"settings",icon:"⚙",label:"تنظیمات و امنیت"}] as const).map(item=><TouchableOpacity key={item.key} style={s.drawerItem} onPress={()=>{setTab(item.key);setDrawerOpen(false);}}><Text style={s.drawerItemIcon}>{item.icon}</Text><Text style={s.drawerItemText}>{item.label}</Text></TouchableOpacity>)}<TouchableOpacity style={s.drawerItem} onPress={()=>{setEditExpenseId(null);setExpenseTitle("");setExpenseAmount("");setExpenseDate(jalaliToday());setExpenseNote("");setExpenseDropdownOpen(false);setModal("expense");setDrawerOpen(false);}}><Text style={s.drawerItemIcon}>＋</Text><Text style={s.drawerItemText}>ثبت هزینه جدید</Text></TouchableOpacity><View style={s.drawerFoot}><Text style={s.drawerFootText}>اطلاعات شما به‌صورت آفلاین روی دستگاه نگهداری می‌شود.</Text></View></View></View>}
     <Modal visible={!!modal} transparent animationType="slide" onRequestClose={() => setModal(null)}>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={0} style={s.modalShade}>
         <View style={[s.modalBox,{flexShrink:1,maxHeight:"85%"}]}><Text style={s.modalTitle}>{modal==="customer" ? (editCustomerId!==null?"ویرایش مشخصات مشتری":"ثبت مشتری جدید") : modal==="service" ? (editServiceId!==null?"ویرایش خدمت":"تعریف نوع خدمات جدید") : modal==="payment" ? "اتمام کار و ثبت دریافتی" : modal==="expense" ? (editExpenseId!==null?"ویرایش هزینه":"ثبت هزینه جدید") : editAppointmentId!==null ? "ویرایش نوبت" : "ثبت نوبت جدید"}</Text>
@@ -1165,7 +1176,7 @@ export default function App() {
 
 function Stat({label,value}:{label:string;value:number}) { return <View style={s.stat}><Text style={s.statValue}>{value.toLocaleString("fa-IR")}</Text><Text style={s.statLabel}>{label}</Text></View>; }
 function Section({title,children}:{title:string;children:React.ReactNode}) { return <View style={s.section}><Text style={s.sectionTitle}>{title}</Text>{children}</View>; }
-function Quick({title,icon,onPress}:{title:string;icon:string;onPress:()=>void}) { return <TouchableOpacity style={s.quick} onPress={onPress}><Text style={s.quickIcon}>{icon}</Text><Text style={s.quickTitle}>{title}</Text></TouchableOpacity>; }
+function Quick({title,icon,onPress}:{title:string;icon:string;onPress:()=>void}) { const iconName=icon==="＋"?"person-add-alt-1":icon==="◷"?"event-available":icon==="﷼"?"payments":icon==="✧"?"content-cut":"assessment"; return <TouchableOpacity style={s.quick} onPress={onPress} accessibilityRole="button"><View style={s.quickIconWrap}><MaterialIcons name={iconName as any} size={24} color={PURPLE}/></View><Text style={s.quickTitle}>{title}</Text></TouchableOpacity>; }
 function Empty({text}:{text:string}) { return <View style={s.empty}><Text style={s.muted}>{text}</Text></View>; }
 function Field({label,value,onChange,placeholder,keyboard}:{label:string;value:string;onChange:(v:string)=>void;placeholder:string;keyboard?:"numeric"|"phone-pad"|"decimal-pad"}) { return <View style={s.field}><Text style={s.fieldLabel}>{label}</Text><TextInput style={s.input} value={value} onChangeText={onChange} placeholder={placeholder} keyboardType={keyboard||"default"} placeholderTextColor="#A79BAF"/></View>; }
 function AppointmentCard({item,onSms,onPayment,onEdit,onDelete}:{item:Appointment;onSms:()=>void;onPayment:()=>void;onEdit:()=>void;onDelete:()=>void}) {
@@ -1200,7 +1211,7 @@ const s = StyleSheet.create({
   content:{padding:16,paddingBottom:176},profileCard:{backgroundColor:"#332344",borderRadius:19,padding:17,marginBottom:14,borderWidth:1,borderColor:"#C9C7D1"},profileTitle:{fontSize:18,fontWeight:"900",color:"#FFFFFF",textAlign:"right",marginBottom:7},profileLine:{fontSize:12,color:"#E4DCEB",textAlign:"right",lineHeight:22},profileHint:{fontSize:11,color:"#D0C5DA",textAlign:"right",lineHeight:20},saveProfileButton:{backgroundColor:PURPLE,padding:13,borderRadius:12,alignItems:"center",marginTop:6},hero:{backgroundColor:"#38264B",borderRadius:24,padding:22,marginBottom:14},heroSmall:{color:"#D7C4E9",fontSize:13,textAlign:"center"},heroTitle:{color:"#FFF",fontSize:24,fontWeight:"900",marginTop:8,textAlign:"center"},heroDate:{color:"#E1D3ED",fontSize:12,marginTop:8,textAlign:"center"},heroJalaliDate:{color:"#F4D58D",fontSize:19,fontWeight:"900",marginTop:5,textAlign:"center"},stats:{flexDirection:"row",gap:9,marginBottom:22},stat:{flex:1,backgroundColor:"#FCFAFF",borderRadius:17,paddingVertical:15,alignItems:"center",borderWidth:1,borderColor:"#E5DCEC"},statValue:{fontSize:22,fontWeight:"900",color:PURPLE},statLabel:{fontSize:11,color:MUTED,marginTop:4},
   section:{marginBottom:22},sectionTitle:{fontSize:17,fontWeight:"900",color:INK,marginBottom:12,textAlign:"right"},quickGrid:{flexDirection:"row",flexWrap:"wrap",gap:10},quick:{width:"48%",backgroundColor:"#FCFAFF",borderRadius:17,padding:16,borderWidth:1,borderColor:"#E5DCEC"},quickIcon:{fontSize:23,color:PURPLE},quickTitle:{fontSize:13,fontWeight:"800",color:INK,marginTop:8},
   muted:{fontSize:12,color:MUTED,lineHeight:21,textAlign:"right"},listCard:{backgroundColor:"#FCFAFF",padding:15,borderRadius:16,marginTop:10,borderWidth:1,borderColor:"#E5DCEC"},cardTitle:{fontSize:15,fontWeight:"800",color:INK,textAlign:"right"},cardRow:{flexDirection:"row",justifyContent:"space-between",alignItems:"center"},timeTag:{backgroundColor:"#F0E7F7",color:PURPLE,paddingHorizontal:10,paddingVertical:5,borderRadius:9,fontWeight:"800"},addButton:{backgroundColor:"#EDE2F5",padding:13,borderRadius:13,alignItems:"center"},addText:{color:PURPLE,fontWeight:"900"},smsButton:{alignSelf:"flex-start",backgroundColor:"#F0E7F7",paddingHorizontal:13,paddingVertical:8,borderRadius:10,marginTop:10},smsText:{color:PURPLE,fontSize:12,fontWeight:"800"},empty:{padding:25,alignItems:"center",backgroundColor:"#FCFAFF",borderRadius:15,marginTop:10},
-  navOuter:{position:"absolute",left:12,right:12,bottom:10},navFloating:{flexDirection:"row",alignItems:"center",justifyContent:"space-around",backgroundColor:"rgba(255,255,255,0.96)",borderRadius:24,paddingHorizontal:5,paddingTop:9,paddingBottom:8,borderWidth:1,borderColor:"#E6DCEC",shadowColor:"#332344",shadowOpacity:0.16,shadowRadius:18,shadowOffset:{width:0,height:7},elevation:12},navItem:{flex:1,alignItems:"center"},navIcon:{fontSize:19,color:"#A89CB2"},navLabel:{fontSize:9,color:"#A89CB2",marginTop:3},navActive:{color:PURPLE,fontWeight:"900"},navAdd:{minWidth:66,alignItems:"center",justifyContent:"center",backgroundColor:PURPLE,borderRadius:17,paddingHorizontal:9,paddingVertical:5,marginTop:-18,shadowColor:PURPLE,shadowOpacity:0.25,shadowRadius:8,elevation:6},navAddIcon:{fontSize:24,lineHeight:27,color:"#FFFFFF",fontWeight:"900"},navAddLabel:{fontSize:9,color:"#FFFFFF",fontWeight:"900",marginTop:1},drawerLayer:{position:"absolute",top:0,left:0,right:0,bottom:0,zIndex:30,flexDirection:"row"},drawerScrim:{position:"absolute",top:0,left:0,right:0,bottom:0,backgroundColor:"rgba(24,15,34,0.48)"},drawerPanel:{width:"82%",maxWidth:340,height:"100%",backgroundColor:"#F8F3FC",paddingTop:26,paddingHorizontal:18,borderTopRightRadius:26,borderBottomRightRadius:26,borderWidth:1,borderColor:"#FFFFFF"},drawerBrand:{backgroundColor:"#332344",borderRadius:22,padding:20,alignItems:"center",marginBottom:20,borderWidth:1,borderColor:"#C8A66A"},drawerLogo:{width:70,height:70,borderRadius:18,marginBottom:8},drawerTitle:{fontSize:22,fontWeight:"900",color:"#F4D58D"},drawerCaption:{fontSize:11,color:"#E6DCEC",marginTop:5},drawerItem:{flexDirection:"row",alignItems:"center",gap:14,backgroundColor:"rgba(255,255,255,0.82)",paddingVertical:15,paddingHorizontal:16,borderRadius:15,marginBottom:9,borderWidth:1,borderColor:"#E8DFF0"},drawerItemIcon:{fontSize:20,color:PURPLE,width:25,textAlign:"center"},drawerItemText:{fontSize:14,color:INK,fontWeight:"800",flex:1,textAlign:"right"},drawerFoot:{marginTop:"auto",padding:14,backgroundColor:"#EEE6F4",borderRadius:14,marginBottom:22},drawerFootText:{fontSize:10,color:MUTED,textAlign:"center",lineHeight:19},
+  navOuter:{position:"absolute",left:12,right:12,bottom:10},navFloating:{flexDirection:"row",alignItems:"center",justifyContent:"space-around",backgroundColor:"rgba(255,255,255,0.96)",borderRadius:24,paddingHorizontal:5,paddingTop:9,paddingBottom:8,borderWidth:1,borderColor:"#E6DCEC",shadowColor:"#332344",shadowOpacity:0.16,shadowRadius:18,shadowOffset:{width:0,height:7},elevation:12},navItem:{flex:1,alignItems:"center"},navIcon:{fontSize:19,color:"#A89CB2"},navLabel:{fontSize:9,color:"#A89CB2",marginTop:3},navActive:{color:PURPLE,fontWeight:"900"},navAdd:{minWidth:66,alignItems:"center",justifyContent:"center",backgroundColor:PURPLE,borderRadius:17,paddingHorizontal:9,paddingVertical:5,marginTop:-18,shadowColor:PURPLE,shadowOpacity:0.25,shadowRadius:8,elevation:6},navAddIcon:{fontSize:24,lineHeight:27,color:"#FFFFFF",fontWeight:"900"},navAddLabel:{fontSize:9,color:"#FFFFFF",fontWeight:"900",marginTop:1},drawerLayer:{position:"absolute",top:0,left:0,right:0,bottom:0,zIndex:30,flexDirection:"row-reverse"},drawerScrim:{position:"absolute",top:0,left:0,right:0,bottom:0,backgroundColor:"rgba(24,15,34,0.48)"},drawerPanel:{width:"84%",maxWidth:360,height:"100%",backgroundColor:"#F8F3FC",paddingTop:Platform.OS==="android"?(StatusBar.currentHeight||24)+12:28,paddingHorizontal:18,borderTopLeftRadius:26,borderBottomLeftRadius:26,borderWidth:1,borderColor:"#FFFFFF"},drawerBrand:{backgroundColor:"#332344",borderRadius:22,padding:20,alignItems:"center",marginBottom:20,borderWidth:1,borderColor:"#C8A66A"},drawerLogo:{width:70,height:70,borderRadius:18,marginBottom:8},drawerTitle:{fontSize:22,fontWeight:"900",color:"#F4D58D"},drawerSalon:{fontSize:14,fontWeight:"800",color:"#FFFFFF",marginTop:7},drawerCaption:{fontSize:11,color:"#E6DCEC",marginTop:5},drawerItem:{flexDirection:"row",alignItems:"center",gap:14,backgroundColor:"rgba(255,255,255,0.82)",paddingVertical:15,paddingHorizontal:16,borderRadius:15,marginBottom:9,borderWidth:1,borderColor:"#E8DFF0"},drawerItemIcon:{fontSize:20,color:PURPLE,width:25,textAlign:"center"},drawerItemText:{fontSize:14,color:INK,fontWeight:"800",flex:1,textAlign:"right"},drawerFoot:{marginTop:"auto",padding:14,backgroundColor:"#EEE6F4",borderRadius:14,marginBottom:22},drawerFootText:{fontSize:10,color:MUTED,textAlign:"center",lineHeight:19},
   scheduleCard:{backgroundColor:"#FCFAFF",borderRadius:18,padding:13,borderWidth:1,borderColor:"#E9DDF1"},scheduleHeader:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingBottom:10,marginBottom:5,borderBottomWidth:1,borderBottomColor:"#F0EAF4"},scheduleCount:{fontSize:13,fontWeight:"900",color:PURPLE},scheduleCaption:{fontSize:10,color:MUTED},scheduleRow:{flexDirection:"row",alignItems:"center",gap:10,paddingVertical:9,borderBottomWidth:1,borderBottomColor:"#F4F0F6"},scheduleStatus:{minWidth:62,paddingVertical:7,borderRadius:9,alignItems:"center"},scheduleBusy:{backgroundColor:"#FCE8E8"},scheduleFree:{backgroundColor:"#E5F4EA"},schedulePast:{backgroundColor:"#EAE6ED"},scheduleStatusText:{fontSize:11,fontWeight:"900",color:INK},scheduleTimes:{flex:1,alignItems:"flex-end"},scheduleTime:{fontSize:13,fontWeight:"900",color:INK},scheduleCustomer:{fontSize:11,color:MUTED,marginTop:3},scheduleLegend:{flexDirection:"row",justifyContent:"center",gap:20,paddingTop:10},legendBusy:{fontSize:11,color:"#B94B4B",fontWeight:"800"},legendFree:{fontSize:11,color:"#39845D",fontWeight:"800"},
   aboutHero:{backgroundColor:"#281637",borderRadius:24,padding:24,alignItems:"center",marginBottom:14,borderWidth:1,borderColor:"#C8A66A"},aboutLogo:{width:132,height:132,borderRadius:28,marginBottom:12},aboutTitle:{fontSize:22,fontWeight:"900",color:"#F4D58D",textAlign:"center"},aboutSubtitle:{fontSize:12,color:"#E8DDF0",marginTop:8},aboutVersion:{fontSize:11,color:"#D8B875",marginTop:10},aboutCard:{backgroundColor:"#FCFAFF",borderRadius:18,padding:17,marginBottom:12,borderWidth:1,borderColor:"#E9DDF1"},aboutSectionTitle:{fontSize:16,fontWeight:"900",color:PURPLE,textAlign:"right",marginBottom:10},aboutBody:{fontSize:13,color:INK,lineHeight:25,textAlign:"right"},aboutRow:{flexDirection:"row",justifyContent:"space-between",alignItems:"center",paddingVertical:10,borderBottomWidth:1,borderBottomColor:"#F1ECF4"},aboutLabel:{fontSize:12,color:MUTED},aboutValue:{fontSize:13,color:INK,fontWeight:"800",textAlign:"right",flexShrink:1},aboutFooter:{fontSize:13,color:PURPLE,fontWeight:"900",textAlign:"center",marginVertical:18},
   financeHero:{backgroundColor:"#332344",borderRadius:20,padding:20,alignItems:"center",marginBottom:12},financeCaption:{fontSize:12,color:"#E5D9EE",textAlign:"center"},financeBalance:{fontSize:25,fontWeight:"900",marginVertical:8},financeStats:{flexDirection:"row",gap:10,marginBottom:12},financeStat:{flex:1,backgroundColor:"#FCFAFF",borderRadius:15,padding:14,borderWidth:1,borderColor:"#E5DCEC"},financeStatLabel:{fontSize:11,color:MUTED,textAlign:"right"},financeIncome:{fontSize:15,fontWeight:"900",color:"#39845D",textAlign:"right",marginTop:8},financeExpense:{fontSize:15,fontWeight:"900",color:"#B45353",textAlign:"right",marginTop:8},
