@@ -13,6 +13,7 @@ on:
       - "assets/**"
       - "src/**"
       - "app/**"
+      - ".github/workflows/android-release.yml"
 
 permissions:
   contents: write
@@ -50,8 +51,27 @@ jobs:
       - name: Configure React Native release bundle
         working-directory: android/app
         run: |
-          grep -q '^react {' build.gradle
-          sed -i '/^react {/a\\    debuggableVariants = []' build.gradle
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build.gradle")
+          s = p.read_text()
+          marker = "react {"
+          if marker not in s:
+              raise SystemExit("React Native Gradle plugin block is missing")
+          start = s.index(marker) + len(marker)
+          end = s.find("\\n}", start)
+          if end < 0:
+              raise SystemExit("Could not locate the end of the react { } block")
+          block = s[start:end]
+          import re
+          if re.search(r"(?m)^\\s*debuggableVariants\\s*=", block):
+              block = re.sub(r"(?m)^\\s*debuggableVariants\\s*=.*$", "    debuggableVariants = []", block)
+          else:
+              block = "\\n    debuggableVariants = []" + block
+          s = s[:start] + block + s[end:]
+          p.write_text(s)
+          PY
+          grep -A8 '^react {' build.gradle
 
       - name: Configure signing when release secrets exist
         env:
@@ -97,10 +117,14 @@ jobs:
             exit 1
           fi
 
-      - name: Build APK
+      - name: Build and verify embedded JavaScript bundle
         working-directory: android
         run: |
           chmod +x gradlew
+          ./gradlew :app:createBundleReleaseJsAndAssets
+          BUNDLE="app/build/generated/assets/react/release/index.android.bundle"
+          test -s "$BUNDLE"
+          echo "Embedded JS bundle generated: $(wc -c < "$BUNDLE") bytes"
           ./gradlew assembleRelease
           APK="app/build/outputs/apk/release/app-release.apk"
           test -s "$APK"
