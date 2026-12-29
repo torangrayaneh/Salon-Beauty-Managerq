@@ -40,22 +40,18 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import re
           p = Path("build.gradle")
-          s = p.read_text()
-          marker = "react {"
-          if marker not in s:
+          lines = p.read_text().splitlines()
+          start = next((i for i, line in enumerate(lines) if line.strip() == "react {"), None)
+          if start is None:
               raise SystemExit("React Native Gradle plugin block is missing")
-          start = s.index(marker) + len(marker)
-          end = s.find("\\n}", start)
-          if end < 0:
+          end = next((i for i in range(start + 1, len(lines)) if lines[i].strip() == "}"), None)
+          if end is None:
               raise SystemExit("Could not locate the end of the react block")
-          block = s[start:end]
-          if re.search(r"(?m)^\\s*debuggableVariants\\s*=", block):
-              block = re.sub(r"(?m)^\\s*debuggableVariants\\s*=.*$", "    debuggableVariants = []", block)
-          else:
-              block = "\\n    debuggableVariants = []" + block
-          p.write_text(s[:start] + block + s[end:])
+          block = [line for line in lines[start + 1:end] if not line.strip().startswith("debuggableVariants")]
+          block.insert(0, "    debuggableVariants = []")
+          lines[start + 1:end] = block
+          p.write_text(chr(10).join(lines) + chr(10))
           PY
           grep -A8 '^react {' build.gradle
       - name: Build and verify embedded JavaScript bundle
