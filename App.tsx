@@ -265,6 +265,9 @@ export default function App() {
   const [password, setPassword] = useState("");
   const [unlocking, setUnlocking] = useState(false);
   const unlockBusy = useRef(false);
+  // Delay auto-lock so brief Android background transitions (system dialogs,
+  // permission prompts, SMS/notification handoffs) do not eject the user.
+  const backgroundLockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [tab, setTab] = useState<"home"|"customers"|"appointments"|"services"|"reports"|"finance"|"settings"|"about">("home");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -312,9 +315,23 @@ export default function App() {
   useEffect(()=>{const timer=setInterval(()=>setLiveNow(new Date()),1000);return ()=>clearInterval(timer);},[]);
   useEffect(()=>{
     const subscription=AppState.addEventListener("change",state=>{
-      if(state==="background"){setPassword("");setLocked(true);}
+      if(state==="background"){
+        if(backgroundLockTimer.current) clearTimeout(backgroundLockTimer.current);
+        backgroundLockTimer.current=setTimeout(()=>{
+          setPassword("");
+          setLocked(true);
+          backgroundLockTimer.current=null;
+        },30000);
+      }else if(state==="active"){
+        if(backgroundLockTimer.current) clearTimeout(backgroundLockTimer.current);
+        backgroundLockTimer.current=null;
+      }
     });
-    return ()=>subscription.remove();
+    return ()=>{
+      subscription.remove();
+      if(backgroundLockTimer.current) clearTimeout(backgroundLockTimer.current);
+      backgroundLockTimer.current=null;
+    };
   },[]);
   const [weekOffset, setWeekOffset] = useState(0);
   const weekDates = useMemo(() => weekFromSaturday(new Date(),weekOffset), [weekOffset]);
