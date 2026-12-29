@@ -611,6 +611,19 @@ export default function App() {
     if(total<=0) return showAlert("هزینه نامعتبر","هزینه نهایی خدمات باید بیشتر از صفر باشد.");
     if(previousPaid+amount>total) return showAlert("مبلغ دریافتی بیشتر از هزینه است","مجموع دریافتی جدید و قبلی نباید از هزینه نهایی خدمات بیشتر باشد.");
     const completedAt=completedHour+":"+completedMinute;
+    if(editPaymentId!==null && amount===0) {
+      return showAlert("حذف سابقه دریافت","آیا این سابقه مالی حذف شود؟ پس از حذف، مانده بدهی مشتری دوباره محاسبه خواهد شد.",[
+        {text:"انصراف",style:"cancel"},
+        {text:"حذف دریافت",style:"destructive",onPress:()=>{
+          db.withTransactionSync(()=>{
+            db.runSync("DELETE FROM payments WHERE id=? AND appointment_id=?",editPaymentId,paymentAppointment.id);
+            db.runSync("UPDATE appointments SET price=?, completed_at=?, status=? WHERE id=?",total,completedAt,"انجام‌شده",paymentAppointment.id);
+          });
+          setModal(null);setPaymentAppointment(null);setPaymentHistory([]);setEditPaymentId(null);refresh();
+          showAlert("حذف شد","سابقه دریافت حذف شد و مانده بدهی دوباره محاسبه شد.");
+        }}
+      ]);
+    }
     db.withTransactionSync(()=>{
       if(editPaymentId!==null){
         if(amount>0) db.runSync("UPDATE payments SET amount=?, method=? WHERE id=? AND appointment_id=?",amount,paymentMethod,editPaymentId,paymentAppointment.id);
