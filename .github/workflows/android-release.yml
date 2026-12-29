@@ -48,28 +48,27 @@ jobs:
       - name: Generate Android project
         run: CI=1 npx expo prebuild --platform android
 
-      - name: Configure React Native release bundle
+      - name: Configure React Native debug bundle
         working-directory: android/app
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
           p = Path("build.gradle")
           s = p.read_text()
           marker = "react {"
           if marker not in s:
               raise SystemExit("React Native Gradle plugin block is missing")
           start = s.index(marker) + len(marker)
-          end = s.find("\n}", start)
+          end = s.find("\\n}", start)
           if end < 0:
-              raise SystemExit("Could not locate the end of the react { } block")
+              raise SystemExit("Could not locate the end of the react block")
           block = s[start:end]
-          import re
-          if re.search(r"(?m)^\s*debuggableVariants\s*=", block):
-              block = re.sub(r"(?m)^\s*debuggableVariants\s*=.*$", "    debuggableVariants = []", block)
+          if re.search(r"(?m)^\\s*debuggableVariants\\s*=", block):
+              block = re.sub(r"(?m)^\\s*debuggableVariants\\s*=.*$", "    debuggableVariants = []", block)
           else:
-              block = "\n    debuggableVariants = []" + block
-          s = s[:start] + block + s[end:]
-          p.write_text(s)
+              block = "\\n    debuggableVariants = []" + block
+          p.write_text(s[:start] + block + s[end:])
           PY
           grep -A8 '^react {' build.gradle
 
@@ -78,7 +77,7 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew :app:createBundleDebugJsAndAssets
-          BUNDLE="app/build/generated/assets/react/debug/index.android.bundle"
+          BUNDLE="app/build/generated/assets/createBundleDebugJsAndAssets/index.android.bundle"
           test -s "$BUNDLE"
           echo "Embedded JS bundle generated: $(wc -c < "$BUNDLE") bytes"
           ./gradlew assembleDebug
@@ -97,4 +96,3 @@ jobs:
           path: Nobtik-debug.apk
           if-no-files-found: error
           retention-days: 30
-
