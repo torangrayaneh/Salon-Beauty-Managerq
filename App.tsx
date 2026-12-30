@@ -17,6 +17,7 @@ import * as SMS from "expo-sms";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import * as DocumentPicker from "expo-document-picker";
+import * as ImagePicker from "expo-image-picker";
 import CryptoJS from "crypto-js";
 import * as Notifications from "expo-notifications";
 import { SvgXml } from "react-native-svg";
@@ -26,6 +27,8 @@ import { getBankInfoWithCardNumber } from "ir-banks-info";
 (TextInput as any).defaultProps = { ...(TextInput as any).defaultProps, style: [{ fontFamily: "Vazirmatn_400Regular" }, (TextInput as any).defaultProps?.style] };
 
 type Customer = { id: number; name: string; phone: string; note: string };
+type CustomerSession = { id:number; customer_id:number; service_title:string; notes:string; session_date:string };
+type CustomerPhoto = { id:number; customer_id:number; session_id:number; photo_type:"before"|"after"; uri:string; created_at:string };
 type Service = { id: number; title: string; price?: number; duration: number };
 type Appointment = { id: number; customer_id: number; service_id: number; date: string; time: string; status: string; customer_name?: string; phone?: string; service_title?: string; price?: number; paid_total?: number; completed_at?: string; duration?: number };
 type Expense = { id: number; title: string; amount: number; date: string; note: string };
@@ -249,8 +252,8 @@ export default function App() {
   const [activationCode, setActivationCode] = useState("");
   const [activationPhone, setActivationPhone] = useState("");
   const [trialClockInvalid, setTrialClockInvalid] = useState(false);
-  const tabHistory = useRef<Array<"home"|"customers"|"appointments"|"services"|"reports"|"finance"|"settings"|"about">>([]);
-  const lastTab = useRef<"home"|"customers"|"appointments"|"services"|"reports"|"finance"|"settings"|"about">("home");
+  const tabHistory = useRef<Array<"home"|"customers"|"appointments"|"services"|"reports"|"finance"|"settings"|"about"|"customerFiles">>([]);
+  const lastTab = useRef<"home"|"customers"|"appointments"|"services"|"reports"|"finance"|"settings"|"about"|"customerFiles">("home");
   const [locked, setLocked] = useState(true);
   const [salonName, setSalonName] = useState("");
   const [managerName, setManagerName] = useState("");
@@ -276,13 +279,18 @@ export default function App() {
   // Delay auto-lock so brief Android background transitions (system dialogs,
   // permission prompts, SMS/notification handoffs) do not eject the user.
   const backgroundLockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [tab, setTab] = useState<"home"|"customers"|"appointments"|"services"|"reports"|"finance"|"settings"|"about">("home");
+  const [tab, setTab] = useState<"home"|"customers"|"appointments"|"services"|"reports"|"finance"|"settings"|"about"|"customerFiles">("home");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [appAlert, setAppAlert] = useState<{title:string;message:string;buttons:Array<{text:string;style?:"default"|"cancel"|"destructive";onPress?:()=>void}>} | null>(null);
   function showAlert(title:string,message?:string,buttons?:Array<{text:string;style?:"default"|"cancel"|"destructive";onPress?:()=>void}>) {
     setAppAlert({title,message:message||"",buttons:buttons?.length?buttons:[{text:"باشه"}]});
   }
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [profileCustomerId, setProfileCustomerId] = useState<number|null>(null);
+  const [profileSessions, setProfileSessions] = useState<CustomerSession[]>([]);
+  const [profilePhotos, setProfilePhotos] = useState<CustomerPhoto[]>([]);
+  const [newSessionTitle, setNewSessionTitle] = useState("");
+  const [newSessionNotes, setNewSessionNotes] = useState("");
   const [services, setServices] = useState<Service[]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
@@ -360,6 +368,8 @@ export default function App() {
         CREATE TABLE IF NOT EXISTS expenses (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, amount INTEGER NOT NULL, date TEXT NOT NULL, note TEXT DEFAULT '');
         CREATE TABLE IF NOT EXISTS expense_categories (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL COLLATE NOCASE UNIQUE);
         CREATE TABLE IF NOT EXISTS appointment_reminders (id INTEGER PRIMARY KEY AUTOINCREMENT, appointment_id INTEGER NOT NULL, notification_id TEXT NOT NULL, minutes_before INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS customer_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, service_title TEXT DEFAULT '', notes TEXT DEFAULT '', session_date TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS customer_photos (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, session_id INTEGER NOT NULL, photo_type TEXT NOT NULL CHECK(photo_type IN ('before','after')), uri TEXT NOT NULL, created_at TEXT NOT NULL);
       `);
       const appointmentColumns = db.getAllSync<{name:string}>("PRAGMA table_info(appointments)");
       if (!appointmentColumns.some(col=>col.name==="completed_at")) db.execSync("ALTER TABLE appointments ADD COLUMN completed_at TEXT DEFAULT ''");
@@ -543,6 +553,56 @@ export default function App() {
       {text:"حذف",style:"destructive",onPress:()=>{db.runSync("DELETE FROM customers WHERE id=?",c.id);refresh();}}
     ]);
   }
+  function refreshCustomerFile(customerId:number) {
+    setProfileSessions(db.getAllSync<CustomerSession>("SELECT * FROM customer_sessions WHERE customer_id=? ORDER BY session_date DESC,id DESC",customerId));
+    setProfilePhotos(db.getAllSync<CustomerPhoto>("SELECT * FROM customer_photos WHERE customer_id=? ORDER BY created_at DESC,id DESC",customerId));
+  }
+  function openCustomerFile(customer:Customer) {
+    setProfileCustomerId(customer.id); refreshCustomerFile(customer.id);
+    setNewSessionTitle("");setNewSessionNotes("");setTab("customerFiles");
+  }
+  function createCustomerSession() {
+    if(profileCustomerId===null) return;
+    if(!newSessionTitle.trim()&&!newSessionNotes.trim()) return showAlert("اطلاعات جلسه","عنوان خدمت یا یادداشت جلسه را وارد کنید.");
+    db.runSync("INSERT INTO customer_sessions (customer_id,service_title,notes,session_date) VALUES (?,?,?,?)",profileCustomerId,newSessionTitle.trim(),newSessionNotes.trim(),localISO(new Date()));
+    setNewSessionTitle("");setNewSessionNotes("");refreshCustomerFile(profileCustomerId);
+    showAlert("جلسه ثبت شد","اکنون می‌توانید تصاویر قبل و بعد را مستقیماً با دوربین ثبت کنید.");
+  }
+  async function captureCustomerPhoto(sessionId:number,photoType:"before"|"after") {
+    if(profileCustomerId===null) return;
+    showAlert("رضایت ثبت تصویر","پیش از باز کردن دوربین، رضایت مشتری برای ثبت و نگهداری تصویر را دریافت کنید.",[
+      {text:"انصراف",style:"cancel"},
+      {text:"مشتری رضایت دارد",onPress:async()=>{
+        try {
+          const permission=await ImagePicker.requestCameraPermissionsAsync();
+          if(!permission.granted) return showAlert("اجازه دوربین لازم است","برای ثبت تصویر پرونده، دسترسی دوربین را فعال کنید.");
+          const result=await ImagePicker.launchCameraAsync({mediaTypes:["images"],allowsEditing:false,quality:0.85});
+          if(result.canceled||!result.assets?.[0]?.uri) return;
+          const root=FileSystem.documentDirectory;
+          if(!root) return showAlert("ذخیره‌سازی در دسترس نیست","فضای خصوصی برنامه برای ذخیره تصویر در دسترس نیست.");
+          const folder=root+"customer-files/"; await FileSystem.makeDirectoryAsync(folder,{intermediates:true});
+          const asset=result.assets[0];
+          const extension=(asset.uri.match(/\.([a-zA-Z0-9]+)(?:\?|$)/)?.[1]||"jpg").toLowerCase();
+          const destination=folder+"customer-"+profileCustomerId+"-session-"+sessionId+"-"+photoType+"-"+Date.now()+"."+extension;
+          await FileSystem.copyAsync({from:asset.uri,to:destination});
+          db.runSync("INSERT INTO customer_photos (customer_id,session_id,photo_type,uri,created_at) VALUES (?,?,?,?,?)",profileCustomerId,sessionId,photoType,destination,new Date().toISOString());
+          refreshCustomerFile(profileCustomerId);
+          showAlert("تصویر ذخیره شد",photoType==="before"?"تصویر قبل از خدمت در پرونده مشتری ذخیره شد.":"تصویر بعد از خدمت در پرونده مشتری ذخیره شد.");
+        } catch(error) { showAlert("خطا در ثبت تصویر",String(error)); }
+      }}
+    ]);
+  }
+  function deleteCustomerPhoto(photo:CustomerPhoto) {
+    showAlert("حذف تصویر","این تصویر از پرونده مشتری حذف شود؟",[
+      {text:"انصراف",style:"cancel"},
+      {text:"حذف تصویر",style:"destructive",onPress:async()=>{
+        try { await FileSystem.deleteAsync(photo.uri,{idempotent:true}); } catch {}
+        db.runSync("DELETE FROM customer_photos WHERE id=?",photo.id);
+        if(profileCustomerId!==null) refreshCustomerFile(profileCustomerId);
+      }}
+    ]);
+  }
+
   function deleteService(v: Service) {
     const linked=db.getFirstSync<{count:number}>("SELECT COUNT(*) AS count FROM appointments WHERE service_id=?",v.id)?.count||0;
     if (linked>0) return showAlert("امکان حذف نیست", "این خدمت در سوابق نوبت‌ها استفاده شده است. برای حفظ تاریخچه، ابتدا نوبت‌های مرتبط را تعیین تکلیف کنید.");
@@ -1011,7 +1071,33 @@ export default function App() {
         <Section title="دسترسی سریع"><View style={s.quickGrid}><Quick title="ثبت مشتری" icon="＋" onPress={() => setModal("customer")}/><Quick title="ثبت نوبت" icon="◷" onPress={() => setModal("appointment")}/><Quick title="ثبت هزینه" icon="﷼" onPress={() => {setEditExpenseId(null);setExpenseTitle("");setExpenseAmount("");setExpenseDate(jalaliToday());setExpenseNote("");setExpenseDropdownOpen(false);setModal("expense");}}/><Quick title="تعریف خدمت" icon="✧" onPress={() => setModal("service")}/><Quick title="گزارش‌ها" icon="▤" onPress={() => setTab("reports")}/></View></Section>
         <Section title="فهرست نوبت‌های امروز"><Text style={s.muted}>{todayAppointments.length ? "فهرست نوبت‌های امروز" : "هنوز نوبتی برای امروز ثبت نشده است."}</Text>{todayAppointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)} onPayment={()=>openPayment(a)} onEdit={()=>editAppointment(a)} onDelete={()=>deleteAppointment(a)}/>)}</Section>
       </>}
-      {tab === "customers" && <Section title="مشتریان"><TouchableOpacity style={s.addButton} onPress={() => setModal("customer")}><Text style={s.addText}>＋ افزودن مشتری</Text></TouchableOpacity>{customers.map(c => <View style={s.listCard} key={c.id}><Text style={s.cardTitle}>{c.name}</Text><Text style={s.muted}>{c.phone}</Text>{!!c.note && <Text style={s.muted}>{c.note}</Text>}<View style={s.cardActions}><TouchableOpacity style={s.editButton} onPress={()=>editCustomer(c)}><Text style={s.paymentText}>ویرایش</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={()=>deleteCustomer(c)}><Text style={s.deleteText}>حذف</Text></TouchableOpacity></View></View>)}{!customers.length && <Empty text="هنوز مشتری ثبت نشده است."/>}</Section>}
+      {tab === "customers" && <Section title="مشتریان"><TouchableOpacity style={s.addButton} onPress={() => setModal("customer")}><Text style={s.addText}>＋ افزودن مشتری</Text></TouchableOpacity>{customers.map(c => <View style={s.listCard} key={c.id}><Text style={s.cardTitle}>{c.name}</Text><Text style={s.muted}>{c.phone}</Text>{!!c.note && <Text style={s.muted}>{c.note}</Text>}<View style={s.cardActions}><TouchableOpacity style={s.profileFileButton} onPress={()=>openCustomerFile(c)}><Text style={s.profileFileText}>پرونده تخصصی</Text></TouchableOpacity><TouchableOpacity style={s.editButton} onPress={()=>editCustomer(c)}><Text style={s.paymentText}>ویرایش</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={()=>deleteCustomer(c)}><Text style={s.deleteText}>حذف</Text></TouchableOpacity></View></View>)}{!customers.length && <Empty text="هنوز مشتری ثبت نشده است."/>}</Section>}
+      {tab === "customerFiles" && <Section title="پرونده تخصصی مشتریان">
+        {profileCustomerId===null ? <>
+          <Text style={s.hint}>برای مشاهده سوابق خدمات و تصاویر قبل و بعد، یک مشتری را انتخاب کنید. این پرونده از نوبت‌دهی مستقل است.</Text>
+          {customers.map(c=><TouchableOpacity key={c.id} style={s.listCard} onPress={()=>openCustomerFile(c)}><View style={s.cardRow}><Text style={s.timeTag}>مشاهده پرونده</Text><Text style={s.cardTitle}>{c.name}</Text></View><Text style={s.muted}>{c.phone||"شماره تماس ثبت نشده"}</Text></TouchableOpacity>)}
+          {!customers.length&&<Empty text="ابتدا از بخش مشتریان، مشتری جدید ثبت کنید."/>}
+        </> : <>
+          {(()=>{const customer=customers.find(c=>c.id===profileCustomerId);return <>
+            <TouchableOpacity style={s.fileBackButton} onPress={()=>setProfileCustomerId(null)}><Text style={s.profileFileText}>بازگشت به فهرست پرونده‌ها ←</Text></TouchableOpacity>
+            <View style={s.fileProfileCard}><Text style={s.fileProfileTitle}>{customer?.name||"مشتری"}</Text><Text style={s.fileProfileLine}>{customer?.phone||"شماره تماس ثبت نشده"}</Text>{!!customer?.note&&<Text style={s.fileProfileLine}>{customer.note}</Text>}</View>
+            <Text style={s.sectionTitle}>ثبت جلسه جدید</Text>
+            <View style={s.listCard}><Field label="عنوان خدمت / جلسه" value={newSessionTitle} onChange={setNewSessionTitle} placeholder="مثلاً رنگ مو، پاکسازی پوست..."/><Field label="یادداشت تخصصی" value={newSessionNotes} onChange={setNewSessionNotes} placeholder="توضیحات، مواد مصرفی، نتیجه یا توصیه‌ها"/><TouchableOpacity style={s.saveProfileButton} onPress={createCustomerSession}><Text style={s.primaryText}>＋ ایجاد جلسه در پرونده</Text></TouchableOpacity></View>
+            <Text style={s.sectionTitle}>سوابق خدمات و تصاویر ({profileSessions.length} جلسه)</Text>
+            {profileSessions.map(session=>{const photos=profilePhotos.filter(p=>p.session_id===session.id);const before=photos.filter(p=>p.photo_type==="before");const after=photos.filter(p=>p.photo_type==="after");return <View key={session.id} style={s.fileSessionCard}>
+              <View style={s.cardRow}><Text style={s.timeTag}>{jalaliDate(session.session_date)}</Text><Text style={s.cardTitle}>{session.service_title||"جلسه تخصصی"}</Text></View>
+              {!!session.notes&&<Text style={s.muted}>{session.notes}</Text>}
+              <View style={s.filePhotoActions}><TouchableOpacity style={s.fileBeforeButton} onPress={()=>captureCustomerPhoto(session.id,"before")}><MaterialIcons name="photo-camera" size={18} color="#6B3FA0"/><Text style={s.fileBeforeText}>عکس قبل با دوربین</Text></TouchableOpacity><TouchableOpacity style={s.fileAfterButton} onPress={()=>captureCustomerPhoto(session.id,"after")}><MaterialIcons name="photo-camera" size={18} color="#287A55"/><Text style={s.fileAfterText}>عکس بعد با دوربین</Text></TouchableOpacity></View>
+              {!!before.length&&<><Text style={s.filePhotoLabel}>تصاویر قبل از خدمت</Text><View style={s.filePhotoGrid}>{before.map(photo=><View key={photo.id} style={s.filePhotoItem}><Image source={{uri:photo.uri}} style={s.filePhotoImage}/><TouchableOpacity onPress={()=>deleteCustomerPhoto(photo)} style={s.filePhotoDelete}><MaterialIcons name="delete-outline" size={18} color="#B45353"/></TouchableOpacity></View>)}</View></>}
+              {!!after.length&&<><Text style={s.filePhotoLabel}>تصاویر بعد از خدمت</Text><View style={s.filePhotoGrid}>{after.map(photo=><View key={photo.id} style={s.filePhotoItem}><Image source={{uri:photo.uri}} style={s.filePhotoImage}/><TouchableOpacity onPress={()=>deleteCustomerPhoto(photo)} style={s.filePhotoDelete}><MaterialIcons name="delete-outline" size={18} color="#B45353"/></TouchableOpacity></View>)}</View></>}
+              {!photos.length&&<Text style={s.hint}>هنوز تصویری برای این جلسه ثبت نشده است.</Text>}
+            </View>;})}
+            {!profileSessions.length&&<Empty text="برای شروع، اولین جلسه تخصصی مشتری را ثبت کنید."/>}
+            <Text style={s.sectionTitle}>سوابق نوبت‌های مشتری</Text>
+            {appointments.filter(a=>a.customer_id===profileCustomerId).map(a=><View key={a.id} style={s.listCard}><Text style={s.cardTitle}>{a.service_title}</Text><Text style={s.muted}>{jalaliDate(a.date)} • {a.time} • {a.status}</Text></View>)}
+          </>;})()}
+        </>}
+      </Section>}
       {tab === "services" && <Section title="خدمات سالن"><TouchableOpacity style={s.addButton} onPress={() => setModal("service")}><Text style={s.addText}>＋ افزودن خدمت</Text></TouchableOpacity>{services.map(v => <View style={s.listCard} key={v.id}><Text style={s.cardTitle}>{v.title}</Text><Text style={s.muted}>{v.duration} دقیقه</Text><View style={s.cardActions}><TouchableOpacity style={s.editButton} onPress={()=>editService(v)}><Text style={s.paymentText}>ویرایش</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={()=>deleteService(v)}><Text style={s.deleteText}>حذف</Text></TouchableOpacity></View></View>)}{!services.length && <Empty text="خدمتی ثبت نشده است."/>}</Section>}
       {tab === "appointments" && <Section title="مدیریت نوبت‌ها"><TouchableOpacity style={s.addButton} onPress={() => setModal("appointment")}><Text style={s.addText}>＋ ثبت نوبت جدید</Text></TouchableOpacity>{appointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)} onPayment={()=>openPayment(a)} onEdit={()=>editAppointment(a)} onDelete={()=>deleteAppointment(a)}/>)} {!appointments.length && <Empty text="هنوز نوبتی ثبت نشده است."/>}</Section>}
       {tab === "finance" && <Section title="امور مالی سالن">
@@ -1070,7 +1156,7 @@ export default function App() {
     </ScrollView>
     <View style={s.navOuter}><View style={s.navFloating}><TouchableOpacity style={s.navItem} onPress={()=>setTab("home")} accessibilityRole="button"><MaterialIcons name="home-filled" size={23} color={tab==="home"?PURPLE:"#A89CB2"}/><Text style={[s.navLabel,tab==="home"&&s.navActive]}>خانه</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("appointments")} accessibilityRole="button"><MaterialIcons name="event-note" size={22} color={tab==="appointments"?PURPLE:"#A89CB2"}/><Text style={[s.navLabel,tab==="appointments"&&s.navActive]}>نوبت‌ها</Text></TouchableOpacity><TouchableOpacity style={s.navAdd} onPress={()=>{setEditAppointmentId(null);setCustomerId("");setServiceId("");setDate(localISO(new Date()));setTime("");setModal("appointment");}} accessibilityRole="button"><MaterialIcons name="add" size={27} color="#FFFFFF"/><Text style={s.navAddLabel}>ثبت نوبت</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("customers")} accessibilityRole="button"><MaterialIcons name="groups" size={23} color={tab==="customers"?PURPLE:"#A89CB2"}/><Text style={[s.navLabel,tab==="customers"&&s.navActive]}>مشتریان</Text></TouchableOpacity><TouchableOpacity style={s.navItem} onPress={()=>setTab("settings")} accessibilityRole="button"><MaterialIcons name="settings" size={22} color={tab==="settings"?PURPLE:"#A89CB2"}/><Text style={[s.navLabel,tab==="settings"&&s.navActive]}>پروفایل</Text></TouchableOpacity></View></View>
 
-    {drawerOpen && <View style={s.drawerLayer}><TouchableOpacity style={s.drawerScrim} activeOpacity={1} onPress={()=>setDrawerOpen(false)}/><View style={s.drawerPanel}><View style={s.drawerBrand}><Image source={require("./assets/salon-icon.png")} style={s.drawerLogo} resizeMode="contain"/><Text style={s.drawerTitle}>نوبتیک</Text><Text style={s.drawerSalon}>{salonName||"نام سالن ثبت نشده است"}</Text><Text style={s.drawerCaption}>مدیریت حرفه‌ای سالن زیبایی</Text></View><Text style={s.drawerGroupLabel}>مدیریت سالن</Text>{([{key:"appointments",icon:"event-note",label:"مدیریت نوبت‌ها"},{key:"customers",icon:"groups",label:"مشتریان"},{key:"services",icon:"content-cut",label:"خدمات سالن"}] as const).map(item=><TouchableOpacity key={item.key} style={s.drawerItem} onPress={()=>{setTab(item.key);setDrawerOpen(false);}}><MaterialIcons name={item.icon as any} size={22} color={PURPLE}/><Text style={s.drawerItemText}>{item.label}</Text></TouchableOpacity>)}<Text style={s.drawerGroupLabel}>گزارش و تنظیمات</Text>{([{key:"finance",icon:"account-balance-wallet",label:"امور مالی"},{key:"reports",icon:"assessment",label:"گزارش‌ها"},{key:"about",icon:"info-outline",label:"درباره نوبتیک"},{key:"settings",icon:"settings",label:"تنظیمات و امنیت"}] as const).map(item=><TouchableOpacity key={item.key} style={s.drawerItem} onPress={()=>{setTab(item.key);setDrawerOpen(false);}}><MaterialIcons name={item.icon as any} size={22} color={PURPLE}/><Text style={s.drawerItemText}>{item.label}</Text></TouchableOpacity>)}<TouchableOpacity style={s.drawerItem} onPress={()=>{setEditExpenseId(null);setExpenseTitle("");setExpenseAmount("");setExpenseDate(jalaliToday());setExpenseNote("");setExpenseDropdownOpen(false);setModal("expense");setDrawerOpen(false);}}><MaterialIcons name="add-circle-outline" size={22} color={PURPLE}/><Text style={s.drawerItemText}>ثبت هزینه جدید</Text></TouchableOpacity><View style={s.drawerFoot}><Text style={s.drawerFootText}>اطلاعات شما به‌صورت آفلاین روی دستگاه نگهداری می‌شود.</Text></View></View></View>}
+    {drawerOpen && <View style={s.drawerLayer}><TouchableOpacity style={s.drawerScrim} activeOpacity={1} onPress={()=>setDrawerOpen(false)}/><View style={s.drawerPanel}><View style={s.drawerBrand}><Image source={require("./assets/salon-icon.png")} style={s.drawerLogo} resizeMode="contain"/><Text style={s.drawerTitle}>نوبتیک</Text><Text style={s.drawerSalon}>{salonName||"نام سالن ثبت نشده است"}</Text><Text style={s.drawerCaption}>مدیریت حرفه‌ای سالن زیبایی</Text></View><Text style={s.drawerGroupLabel}>مدیریت سالن</Text>{([{key:"appointments",icon:"event-note",label:"مدیریت نوبت‌ها"},{key:"customers",icon:"groups",label:"مشتریان"},{key:"customerFiles",icon:"folder-shared",label:"پرونده تخصصی مشتریان"},{key:"services",icon:"content-cut",label:"خدمات سالن"}] as const).map(item=><TouchableOpacity key={item.key} style={s.drawerItem} onPress={()=>{setTab(item.key);setDrawerOpen(false);}}><MaterialIcons name={item.icon as any} size={22} color={PURPLE}/><Text style={s.drawerItemText}>{item.label}</Text></TouchableOpacity>)}<Text style={s.drawerGroupLabel}>گزارش و تنظیمات</Text>{([{key:"finance",icon:"account-balance-wallet",label:"امور مالی"},{key:"reports",icon:"assessment",label:"گزارش‌ها"},{key:"about",icon:"info-outline",label:"درباره نوبتیک"},{key:"settings",icon:"settings",label:"تنظیمات و امنیت"}] as const).map(item=><TouchableOpacity key={item.key} style={s.drawerItem} onPress={()=>{setTab(item.key);setDrawerOpen(false);}}><MaterialIcons name={item.icon as any} size={22} color={PURPLE}/><Text style={s.drawerItemText}>{item.label}</Text></TouchableOpacity>)}<TouchableOpacity style={s.drawerItem} onPress={()=>{setEditExpenseId(null);setExpenseTitle("");setExpenseAmount("");setExpenseDate(jalaliToday());setExpenseNote("");setExpenseDropdownOpen(false);setModal("expense");setDrawerOpen(false);}}><MaterialIcons name="add-circle-outline" size={22} color={PURPLE}/><Text style={s.drawerItemText}>ثبت هزینه جدید</Text></TouchableOpacity><View style={s.drawerFoot}><Text style={s.drawerFootText}>اطلاعات شما به‌صورت آفلاین روی دستگاه نگهداری می‌شود.</Text></View></View></View>}
     <Modal visible={!!modal} transparent animationType="slide" onRequestClose={() => setModal(null)}>
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={0} style={s.modalShade}>
         <View style={[s.modalBox,{flexShrink:1,maxHeight:"85%"}]}><Text style={s.modalTitle}>{modal==="customer" ? (editCustomerId!==null?"ویرایش مشخصات مشتری":"ثبت مشتری جدید") : modal==="service" ? (editServiceId!==null?"ویرایش خدمت":"تعریف نوع خدمات جدید") : modal==="payment" ? "اتمام کار و ثبت دریافتی" : modal==="expense" ? (editExpenseId!==null?"ویرایش هزینه":"ثبت هزینه جدید") : editAppointmentId!==null ? "ویرایش نوبت" : "ثبت نوبت جدید"}</Text>
@@ -1235,6 +1321,8 @@ function AppointmentCard({item,onSms,onPayment,onEdit,onDelete}:{item:Appointmen
 }
 
 const s = StyleSheet.create({
+  profileFileButton:{backgroundColor:"#EEE4F6",paddingHorizontal:13,paddingVertical:9,borderRadius:10,marginTop:10},profileFileText:{color:PURPLE,fontSize:12,fontWeight:"900"},fileBackButton:{alignSelf:"flex-start",padding:11,backgroundColor:"#EEE4F6",borderRadius:12,marginBottom:10},fileProfileCard:{backgroundColor:"#332344",borderRadius:18,padding:17,marginBottom:18,borderWidth:1,borderColor:GOLD},fileProfileTitle:{fontSize:19,fontWeight:"900",color:"#F4D58D",textAlign:"right"},fileProfileLine:{fontSize:12,color:"#F2EAF6",textAlign:"right",marginTop:6,lineHeight:21},fileSessionCard:{backgroundColor:"#FCFAFF",borderRadius:17,padding:14,marginBottom:13,borderWidth:1,borderColor:"#E5DCEC"},filePhotoActions:{flexDirection:"row",flexWrap:"wrap",gap:8,marginTop:12},fileBeforeButton:{flex:1,minWidth:135,flexDirection:"row",alignItems:"center",justifyContent:"center",gap:5,backgroundColor:"#F0E7F7",padding:11,borderRadius:12},fileAfterButton:{flex:1,minWidth:135,flexDirection:"row",alignItems:"center",justifyContent:"center",gap:5,backgroundColor:"#E5F4EA",padding:11,borderRadius:12},fileBeforeText:{fontSize:11,color:"#6B3FA0",fontWeight:"900"},fileAfterText:{fontSize:11,color:"#287A55",fontWeight:"900"},filePhotoLabel:{fontSize:12,fontWeight:"900",color:INK,textAlign:"right",marginTop:13,marginBottom:8},filePhotoGrid:{flexDirection:"row",flexWrap:"wrap",gap:9},filePhotoItem:{width:"47%",aspectRatio:0.82,borderRadius:13,overflow:"hidden",backgroundColor:"#EEE8F3",position:"relative"},filePhotoImage:{width:"100%",height:"100%",resizeMode:"cover"},filePhotoDelete:{position:"absolute",top:6,right:6,width:34,height:34,borderRadius:17,backgroundColor:"rgba(255,255,255,0.94)",alignItems:"center",justifyContent:"center"},
+
   safe:{flex:1,backgroundColor:BG}, center:{flex:1,alignItems:"center",justifyContent:"center",backgroundColor:BG}, brand:{color:PURPLE,fontSize:18,fontWeight:"800"},
   lockScreen:{flex:1,backgroundColor:"#180D24"},lockScroll:{flexGrow:1,justifyContent:"center",alignItems:"center",paddingHorizontal:24,paddingVertical:28},lockCard:{width:"100%",maxWidth:430,alignItems:"center",backgroundColor:"rgba(54,29,72,0.88)",borderRadius:30,borderWidth:1.5,borderColor:"#B987D6",paddingHorizontal:24,paddingTop:30,paddingBottom:24,shadowColor:"#B54CFF",shadowOpacity:0.22,shadowRadius:24,shadowOffset:{width:0,height:8},elevation:12},lockLogo:{width:116,height:116,borderRadius:28,borderWidth:1,borderColor:"#D8B879",marginBottom:12},lockTitle:{fontSize:34,fontWeight:"900",color:"#F2D9A2",marginTop:4,textAlign:"center"},lockBrandLine:{fontSize:13,color:"#E8DDF0",marginTop:7,textAlign:"center"},lockDivider:{height:1,width:"78%",backgroundColor:"rgba(226,193,133,0.48)",marginTop:22,marginBottom:20},lockProfileText:{fontSize:12,color:"#E4DCEB",marginTop:5,textAlign:"center"},lockSub:{fontSize:14,color:"#E4D6ED",marginTop:0,marginBottom:18,textAlign:"center"},lockInput:{width:"100%",backgroundColor:"#281936",borderColor:"#715080",borderWidth:1,borderRadius:16,paddingHorizontal:18,paddingVertical:17,color:"#FFF",textAlign:"right",fontSize:16},primaryWide:{width:"100%",backgroundColor:"#9D63C5",borderColor:"#D9B5F0",borderWidth:1,padding:17,borderRadius:17,alignItems:"center",marginTop:14},primaryText:{color:"#FFF",fontWeight:"900",fontSize:16},bioButton:{width:"100%",padding:16,marginTop:12,borderRadius:17,borderWidth:1,borderColor:"#B987D6",alignItems:"center",backgroundColor:"rgba(255,255,255,0.035)"},bioText:{color:"#F0E4F8",fontWeight:"800",fontSize:15},lockTagline:{fontSize:13,color:"#C9A5DD",marginTop:26,textAlign:"center"},
   header:{paddingHorizontal:16,paddingTop:Platform.OS==="android"?(StatusBar.currentHeight||24)+8:10,paddingBottom:10,minHeight:68,flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:12},menuButton:{width:48,height:48,borderRadius:16,backgroundColor:"rgba(255,255,255,0.88)",borderWidth:1,borderColor:"#E4D9ED",alignItems:"center",justifyContent:"center"},menuButtonText:{fontSize:22,color:PURPLE,fontWeight:"900"},headerHeading:{flex:1,alignItems:"flex-end"},headerSubtitle:{fontSize:10,color:MUTED,marginTop:2},headerLogo:{width:38,height:38,borderRadius:11},eyebrow:{fontSize:9,letterSpacing:2,color:MUTED,fontWeight:"800"},headerTitle:{fontSize:17,fontWeight:"900",color:INK,marginTop:3,flexShrink:1},avatar:{width:42,height:42,borderRadius:15,backgroundColor:"#E9DDF4",alignItems:"center",justifyContent:"center"},avatarText:{fontSize:22,color:PURPLE},
