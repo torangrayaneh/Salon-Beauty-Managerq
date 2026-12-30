@@ -864,6 +864,10 @@ export default function App() {
         format: "nobtik-backup", version: 3, createdAt: new Date().toISOString(),
         salonProfile: { name: salonName, manager: managerName, phone: salonPhone, address: salonAddress, cardNumber: salonCardNumber, accountName: salonAccountName, mapLink: salonMapLink },
         customers: await db.getAllAsync("SELECT * FROM customers"),
+        customerPhotoFiles: await Promise.all((await db.getAllAsync<Customer>("SELECT * FROM customers")).flatMap(c=>[
+          c.before_photo_uri ? { customerId:c.id, side:"before" as const, uri:c.before_photo_uri } : null,
+          c.after_photo_uri ? { customerId:c.id, side:"after" as const, uri:c.after_photo_uri } : null
+        ].filter((v):v is {customerId:number;side:"before"|"after";uri:string}=>!!v)).map(async photo=>({customerId:photo.customerId,side:photo.side,extension:photo.uri.split(".").pop()?.replace(/[^a-z0-9]/gi,"").slice(0,5)||"jpg",base64:await FileSystem.readAsStringAsync(photo.uri,{encoding:FileSystem.EncodingType.Base64})}))),
         services: await db.getAllAsync("SELECT * FROM services"),
         appointments: await db.getAllAsync("SELECT * FROM appointments"),
         payments: await db.getAllAsync("SELECT * FROM payments"),
@@ -918,11 +922,11 @@ export default function App() {
         }
       }
       if (!plain) throw new Error("فایل پشتیبان قابل خواندن نیست یا رمز فایل قدیمی اشتباه است.");
-      const data = JSON.parse(plain) as { salonProfile?: {name?:string;manager?:string;phone?:string;address?:string;cardNumber?:string;accountName?:string;mapLink?:string}; customers: Customer[]; services: Service[]; appointments: Appointment[]; payments?: {id:number;appointment_id:number;amount:number;method:string;paid_at:string}[]; expenses?: Expense[]; expenseCategories?: {id:number;title:string}[] };
+      const data = JSON.parse(plain) as { salonProfile?: {name?:string;manager?:string;phone?:string;address?:string;cardNumber?:string;accountName?:string;mapLink?:string}; customers: Customer[]; services: Service[]; appointments: Appointment[]; payments?: {id:number;appointment_id:number;amount:number;method:string;paid_at:string}[]; expenses?: Expense[]; expenseCategories?: {id:number;title:string}[]; customerPhotoFiles?: {customerId:number;side:"before"|"after";extension:string;base64:string}[] };
       if (!Array.isArray(data.customers) || !Array.isArray(data.services) || !Array.isArray(data.appointments)) throw new Error("ساختار فایل پشتیبان معتبر نیست.");
       showAlert("تأیید بازیابی", "اطلاعات فعلی با اطلاعات فایل پشتیبان جایگزین می‌شود. ادامه می‌دهید؟", [
         { text: "انصراف", style: "cancel" },
-        { text: "بازیابی", style: "destructive", onPress: () => {
+        { text: "بازیابی", style: "destructive", onPress: async () => {
           try {
             db.withTransactionSync(() => {
               db.runSync("DELETE FROM payments");
@@ -947,8 +951,16 @@ export default function App() {
                 SecureStore.setItemAsync("salon_profile_name",profile.name||""), SecureStore.setItemAsync("salon_profile_manager",profile.manager||""), SecureStore.setItemAsync("salon_profile_phone",profile.phone||""), SecureStore.setItemAsync("salon_profile_address",profile.address||""), SecureStore.setItemAsync("salon_profile_card_number",profile.cardNumber||""), SecureStore.setItemAsync("salon_profile_account_name",profile.accountName||""), SecureStore.setItemAsync("salon_profile_map_link",profile.mapLink||"")
               ]).catch(e=>showAlert("هشدار", "اطلاعات سالن بازیابی شد اما ذخیره پروفایل کامل نشد: "+String(e)));
             }
+            const photoDirectory=(FileSystem.documentDirectory||"")+"Nobtik/CustomerPhotos/";
+            const photoDirectoryInfo=await FileSystem.getInfoAsync(photoDirectory);
+            if(!photoDirectoryInfo.exists) await FileSystem.makeDirectoryAsync(photoDirectory,{intermediates:true});
+            for(const photo of data.customerPhotoFiles||[]){
+              const uri=photoDirectory+"customer-"+photo.customerId+"-"+photo.side+"-restored."+((photo.extension||"jpg").replace(/[^a-z0-9]/gi,"").slice(0,5)||"jpg");
+              await FileSystem.writeAsStringAsync(uri,photo.base64,{encoding:FileSystem.EncodingType.Base64});
+              db.runSync(photo.side==="before"?"UPDATE customers SET before_photo_uri=? WHERE id=?":"UPDATE customers SET after_photo_uri=? WHERE id=?",uri,photo.customerId);
+            }
             refresh();
-            showAlert("بازیابی انجام شد", "اطلاعات پشتیبان با موفقیت بازیابی شد.");
+            showAlert("بازیابی انجام شد", "اطلاعات و تصاویر پرونده مشتریان با موفقیت بازیابی شدند.");
           } catch (e) { showAlert("خطا در بازیابی", String(e)); }
         }}
       ]);
