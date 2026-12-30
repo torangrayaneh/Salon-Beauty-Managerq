@@ -25,7 +25,7 @@ import { getBankInfoWithCardNumber } from "ir-banks-info";
 (Text as any).defaultProps = { ...(Text as any).defaultProps, style: [{ fontFamily: "Vazirmatn_400Regular" }, (Text as any).defaultProps?.style] };
 (TextInput as any).defaultProps = { ...(TextInput as any).defaultProps, style: [{ fontFamily: "Vazirmatn_400Regular" }, (TextInput as any).defaultProps?.style] };
 
-type Customer = { id: number; name: string; phone: string; note: string };
+type Customer = { id: number; name: string; phone: string; note: string; before_photo_uri?: string | null; after_photo_uri?: string | null };
 type Service = { id: number; title: string; price?: number; duration: number };
 type Appointment = { id: number; customer_id: number; service_id: number; date: string; time: string; status: string; customer_name?: string; phone?: string; service_title?: string; price?: number; paid_total?: number; completed_at?: string; duration?: number };
 type Expense = { id: number; title: string; amount: number; date: string; note: string };
@@ -309,6 +309,8 @@ export default function App() {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [note, setNote] = useState("");
+  const [beforePhotoUri, setBeforePhotoUri] = useState("");
+  const [afterPhotoUri, setAfterPhotoUri] = useState("");
   const [serviceTitle, setServiceTitle] = useState("");
   const [price, setPrice] = useState("");
   const [duration, setDuration] = useState("60");
@@ -353,7 +355,7 @@ export default function App() {
     (async () => {
       db.execSync(`
         PRAGMA journal_mode = WAL;
-        CREATE TABLE IF NOT EXISTS customers (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT NOT NULL, note TEXT DEFAULT '');
+        CREATE TABLE IF NOT EXISTS customers (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT NOT NULL, note TEXT DEFAULT '', before_photo_uri TEXT DEFAULT '', after_photo_uri TEXT DEFAULT '');
         CREATE TABLE IF NOT EXISTS services (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, price INTEGER NOT NULL, duration INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS appointments (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, service_id INTEGER NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, status TEXT DEFAULT 'ثبت‌شده');
         CREATE TABLE IF NOT EXISTS payments (id INTEGER PRIMARY KEY AUTOINCREMENT, appointment_id INTEGER NOT NULL, amount INTEGER NOT NULL, method TEXT NOT NULL, paid_at TEXT NOT NULL);
@@ -361,6 +363,9 @@ export default function App() {
         CREATE TABLE IF NOT EXISTS expense_categories (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL COLLATE NOCASE UNIQUE);
         CREATE TABLE IF NOT EXISTS appointment_reminders (id INTEGER PRIMARY KEY AUTOINCREMENT, appointment_id INTEGER NOT NULL, notification_id TEXT NOT NULL, minutes_before INTEGER NOT NULL);
       `);
+      const customerColumns = db.getAllSync<{name:string}>("PRAGMA table_info(customers)");
+      if (!customerColumns.some(col=>col.name==="before_photo_uri")) db.execSync("ALTER TABLE customers ADD COLUMN before_photo_uri TEXT DEFAULT ''");
+      if (!customerColumns.some(col=>col.name==="after_photo_uri")) db.execSync("ALTER TABLE customers ADD COLUMN after_photo_uri TEXT DEFAULT ''");
       const appointmentColumns = db.getAllSync<{name:string}>("PRAGMA table_info(appointments)");
       if (!appointmentColumns.some(col=>col.name==="completed_at")) db.execSync("ALTER TABLE appointments ADD COLUMN completed_at TEXT DEFAULT ''");
       if (!appointmentColumns.some(col=>col.name==="price")) {
@@ -497,18 +502,38 @@ export default function App() {
     if (result.success) { setPassword(""); setLocked(false); }
   }
 
+  async function pickCustomerPhoto(side: "before" | "after") {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({ type: "image/*", copyToCacheDirectory: true, multiple: false });
+      if (result.canceled || !result.assets?.length) return;
+      const asset = result.assets[0];
+      const baseDirectory = FileSystem.documentDirectory;
+      if (!baseDirectory) throw new Error("حافظه داخلی برنامه در دسترس نیست.");
+      const directory = baseDirectory + "Nobtik/CustomerPhotos/";
+      const info = await FileSystem.getInfoAsync(directory);
+      if (!info.exists) await FileSystem.makeDirectoryAsync(directory, { intermediates: true });
+      const rawExtension = asset.name?.split(".").pop() || "jpg";
+      const extension = rawExtension.replace(/[^a-z0-9]/gi, "").slice(0, 5) || "jpg";
+      const destination = directory + "customer-" + (editCustomerId ?? "new") + "-" + side + "-" + Date.now() + "." + extension;
+      await FileSystem.copyAsync({ from: asset.uri, to: destination });
+      if (side === "before") setBeforePhotoUri(destination); else setAfterPhotoUri(destination);
+    } catch (e) {
+      showAlert("خطا در انتخاب تصویر", e instanceof Error ? e.message : String(e));
+    }
+  }
+
   function saveCustomer() {
     if (!name.trim()) return showAlert("اطلاعات ناقص", "نام مشتری را وارد کنید.");
     if (editCustomerId !== null) {
-      db.runSync("UPDATE customers SET name=?, phone=?, note=? WHERE id=?", name.trim(), phone.trim(), note.trim(), editCustomerId);
+      db.runSync("UPDATE customers SET name=?, phone=?, note=?, before_photo_uri=?, after_photo_uri=? WHERE id=?", name.trim(), phone.trim(), note.trim(), beforePhotoUri, afterPhotoUri, editCustomerId);
       clearForm(); setModal(null); refresh();
       showAlert("ویرایش انجام شد", "مشخصات مشتری به‌روزرسانی شد.");
       return;
     }
-    db.runSync("INSERT INTO customers (name,phone,note) VALUES (?,?,?)", name.trim(), phone.trim(), note.trim());
+    db.runSync("INSERT INTO customers (name,phone,note,before_photo_uri,after_photo_uri) VALUES (?,?,?,?,?)", name.trim(), phone.trim(), note.trim(), beforePhotoUri, afterPhotoUri);
     const inserted = db.getFirstSync<{id:number}>("SELECT last_insert_rowid() AS id");
     const savedName=name.trim();
-    setName(""); setPhone(""); setNote("");
+    setName(""); setPhone(""); setNote(""); setBeforePhotoUri(""); setAfterPhotoUri("");
     refresh();
     if (returnToAppointment && inserted?.id) {
       setCustomerId(String(inserted.id)); setAppointmentCustomerQuery(savedName); setReturnToAppointment(false); setModal("appointment");
@@ -528,6 +553,7 @@ export default function App() {
   function editCustomer(c: Customer) {
     setEditCustomerId(c.id); setEditServiceId(null);
     setName(c.name); setPhone(c.phone); setNote(c.note||"");
+    setBeforePhotoUri(c.before_photo_uri||""); setAfterPhotoUri(c.after_photo_uri||"");
     setModal("customer");
   }
   function editService(v: Service) {
@@ -648,7 +674,7 @@ export default function App() {
   function deleteExpense(item:Expense){showAlert("حذف هزینه","هزینه «"+item.title+"» حذف شود؟",[{text:"انصراف",style:"cancel"},{text:"حذف",style:"destructive",onPress:()=>{db.runSync("DELETE FROM expenses WHERE id=?",item.id);refresh();}}]);}
 
   function clearForm() {
-    setName(""); setPhone(""); setNote(""); setServiceTitle(""); setPrice(""); setDuration("60");
+    setName(""); setPhone(""); setNote(""); setBeforePhotoUri(""); setAfterPhotoUri(""); setServiceTitle(""); setPrice(""); setDuration("60");
     setCustomerId(""); setAppointmentCustomerQuery(""); setServiceId(""); setServiceDropdownOpen(false);
     setEditCustomerId(null); setEditServiceId(null); setEditAppointmentId(null);
   }
@@ -838,6 +864,10 @@ export default function App() {
         format: "nobtik-backup", version: 3, createdAt: new Date().toISOString(),
         salonProfile: { name: salonName, manager: managerName, phone: salonPhone, address: salonAddress, cardNumber: salonCardNumber, accountName: salonAccountName, mapLink: salonMapLink },
         customers: await db.getAllAsync("SELECT * FROM customers"),
+        customerPhotoFiles: await Promise.all((await db.getAllAsync<Customer>("SELECT * FROM customers")).flatMap(c=>[
+          c.before_photo_uri ? { customerId:c.id, side:"before" as const, uri:c.before_photo_uri } : null,
+          c.after_photo_uri ? { customerId:c.id, side:"after" as const, uri:c.after_photo_uri } : null
+        ].filter((v):v is {customerId:number;side:"before"|"after";uri:string}=>!!v)).map(async photo=>({customerId:photo.customerId,side:photo.side,extension:photo.uri.split(".").pop()?.replace(/[^a-z0-9]/gi,"").slice(0,5)||"jpg",base64:await FileSystem.readAsStringAsync(photo.uri,{encoding:FileSystem.EncodingType.Base64})}))),
         services: await db.getAllAsync("SELECT * FROM services"),
         appointments: await db.getAllAsync("SELECT * FROM appointments"),
         payments: await db.getAllAsync("SELECT * FROM payments"),
@@ -892,11 +922,11 @@ export default function App() {
         }
       }
       if (!plain) throw new Error("فایل پشتیبان قابل خواندن نیست یا رمز فایل قدیمی اشتباه است.");
-      const data = JSON.parse(plain) as { salonProfile?: {name?:string;manager?:string;phone?:string;address?:string;cardNumber?:string;accountName?:string;mapLink?:string}; customers: Customer[]; services: Service[]; appointments: Appointment[]; payments?: {id:number;appointment_id:number;amount:number;method:string;paid_at:string}[]; expenses?: Expense[]; expenseCategories?: {id:number;title:string}[] };
+      const data = JSON.parse(plain) as { salonProfile?: {name?:string;manager?:string;phone?:string;address?:string;cardNumber?:string;accountName?:string;mapLink?:string}; customers: Customer[]; services: Service[]; appointments: Appointment[]; payments?: {id:number;appointment_id:number;amount:number;method:string;paid_at:string}[]; expenses?: Expense[]; expenseCategories?: {id:number;title:string}[]; customerPhotoFiles?: {customerId:number;side:"before"|"after";extension:string;base64:string}[] };
       if (!Array.isArray(data.customers) || !Array.isArray(data.services) || !Array.isArray(data.appointments)) throw new Error("ساختار فایل پشتیبان معتبر نیست.");
       showAlert("تأیید بازیابی", "اطلاعات فعلی با اطلاعات فایل پشتیبان جایگزین می‌شود. ادامه می‌دهید؟", [
         { text: "انصراف", style: "cancel" },
-        { text: "بازیابی", style: "destructive", onPress: () => {
+        { text: "بازیابی", style: "destructive", onPress: async () => {
           try {
             db.withTransactionSync(() => {
               db.runSync("DELETE FROM payments");
@@ -905,7 +935,7 @@ export default function App() {
               db.runSync("DELETE FROM appointments");
               db.runSync("DELETE FROM customers");
               db.runSync("DELETE FROM services");
-              data.customers.forEach(c => db.runSync("INSERT INTO customers (id,name,phone,note) VALUES (?,?,?,?)", c.id,c.name,c.phone,c.note||""));
+              data.customers.forEach(c => db.runSync("INSERT INTO customers (id,name,phone,note,before_photo_uri,after_photo_uri) VALUES (?,?,?,?,?,?)", c.id,c.name,c.phone,c.note||"",c.before_photo_uri||"",c.after_photo_uri||""));
               const legacyServicePrices = new Map((data.services||[]).map(v=>[v.id,Number(v.price)||0]));
               data.services.forEach(v => db.runSync("INSERT INTO services (id,title,price,duration) VALUES (?,?,?,?)", v.id,v.title,0,v.duration));
               data.appointments.forEach(a => db.runSync("INSERT INTO appointments (id,customer_id,service_id,date,time,status,completed_at,price) VALUES (?,?,?,?,?,?,?,?)", a.id,a.customer_id,a.service_id,a.date,a.time,a.status||"ثبت‌شده",a.completed_at||"",Number(a.price ?? legacyServicePrices.get(a.service_id))||0));
@@ -921,8 +951,16 @@ export default function App() {
                 SecureStore.setItemAsync("salon_profile_name",profile.name||""), SecureStore.setItemAsync("salon_profile_manager",profile.manager||""), SecureStore.setItemAsync("salon_profile_phone",profile.phone||""), SecureStore.setItemAsync("salon_profile_address",profile.address||""), SecureStore.setItemAsync("salon_profile_card_number",profile.cardNumber||""), SecureStore.setItemAsync("salon_profile_account_name",profile.accountName||""), SecureStore.setItemAsync("salon_profile_map_link",profile.mapLink||"")
               ]).catch(e=>showAlert("هشدار", "اطلاعات سالن بازیابی شد اما ذخیره پروفایل کامل نشد: "+String(e)));
             }
+            const photoDirectory=(FileSystem.documentDirectory||"")+"Nobtik/CustomerPhotos/";
+            const photoDirectoryInfo=await FileSystem.getInfoAsync(photoDirectory);
+            if(!photoDirectoryInfo.exists) await FileSystem.makeDirectoryAsync(photoDirectory,{intermediates:true});
+            for(const photo of data.customerPhotoFiles||[]){
+              const uri=photoDirectory+"customer-"+photo.customerId+"-"+photo.side+"-restored."+((photo.extension||"jpg").replace(/[^a-z0-9]/gi,"").slice(0,5)||"jpg");
+              await FileSystem.writeAsStringAsync(uri,photo.base64,{encoding:FileSystem.EncodingType.Base64});
+              db.runSync(photo.side==="before"?"UPDATE customers SET before_photo_uri=? WHERE id=?":"UPDATE customers SET after_photo_uri=? WHERE id=?",uri,photo.customerId);
+            }
             refresh();
-            showAlert("بازیابی انجام شد", "اطلاعات پشتیبان با موفقیت بازیابی شد.");
+            showAlert("بازیابی انجام شد", "اطلاعات و تصاویر پرونده مشتریان با موفقیت بازیابی شدند.");
           } catch (e) { showAlert("خطا در بازیابی", String(e)); }
         }}
       ]);
@@ -1011,7 +1049,7 @@ export default function App() {
         <Section title="دسترسی سریع"><View style={s.quickGrid}><Quick title="ثبت مشتری" icon="＋" onPress={() => setModal("customer")}/><Quick title="ثبت نوبت" icon="◷" onPress={() => setModal("appointment")}/><Quick title="ثبت هزینه" icon="﷼" onPress={() => {setEditExpenseId(null);setExpenseTitle("");setExpenseAmount("");setExpenseDate(jalaliToday());setExpenseNote("");setExpenseDropdownOpen(false);setModal("expense");}}/><Quick title="تعریف خدمت" icon="✧" onPress={() => setModal("service")}/><Quick title="گزارش‌ها" icon="▤" onPress={() => setTab("reports")}/></View></Section>
         <Section title="فهرست نوبت‌های امروز"><Text style={s.muted}>{todayAppointments.length ? "فهرست نوبت‌های امروز" : "هنوز نوبتی برای امروز ثبت نشده است."}</Text>{todayAppointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)} onPayment={()=>openPayment(a)} onEdit={()=>editAppointment(a)} onDelete={()=>deleteAppointment(a)}/>)}</Section>
       </>}
-      {tab === "customers" && <Section title="مشتریان"><TouchableOpacity style={s.addButton} onPress={() => setModal("customer")}><Text style={s.addText}>＋ افزودن مشتری</Text></TouchableOpacity>{customers.map(c => <View style={s.listCard} key={c.id}><Text style={s.cardTitle}>{c.name}</Text><Text style={s.muted}>{c.phone}</Text>{!!c.note && <Text style={s.muted}>{c.note}</Text>}<View style={s.cardActions}><TouchableOpacity style={s.editButton} onPress={()=>editCustomer(c)}><Text style={s.paymentText}>ویرایش</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={()=>deleteCustomer(c)}><Text style={s.deleteText}>حذف</Text></TouchableOpacity></View></View>)}{!customers.length && <Empty text="هنوز مشتری ثبت نشده است."/>}</Section>}
+      {tab === "customers" && <Section title="مشتریان"><TouchableOpacity style={s.addButton} onPress={() => setModal("customer")}><Text style={s.addText}>＋ افزودن مشتری</Text></TouchableOpacity>{customers.map(c => <View style={s.listCard} key={c.id}><Text style={s.cardTitle}>{c.name}</Text><Text style={s.muted}>{c.phone}</Text>{!!c.note && <Text style={s.muted}>{c.note}</Text>}{(!!c.before_photo_uri||!!c.after_photo_uri)&&<View style={{flexDirection:"row",gap:9,marginTop:9}}>{!!c.before_photo_uri&&<View style={{flex:1}}><Image source={{uri:c.before_photo_uri}} style={{width:"100%",height:112,borderRadius:10}} resizeMode="cover"/><Text style={[s.muted,{textAlign:"center"}]}>قبل</Text></View>}{!!c.after_photo_uri&&<View style={{flex:1}}><Image source={{uri:c.after_photo_uri}} style={{width:"100%",height:112,borderRadius:10}} resizeMode="cover"/><Text style={[s.muted,{textAlign:"center"}]}>بعد</Text></View>}</View>}<View style={s.cardActions}><TouchableOpacity style={s.editButton} onPress={()=>editCustomer(c)}><Text style={s.paymentText}>ویرایش</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={()=>deleteCustomer(c)}><Text style={s.deleteText}>حذف</Text></TouchableOpacity></View></View>)}{!customers.length && <Empty text="هنوز مشتری ثبت نشده است."/>}</Section>}
       {tab === "services" && <Section title="خدمات سالن"><TouchableOpacity style={s.addButton} onPress={() => setModal("service")}><Text style={s.addText}>＋ افزودن خدمت</Text></TouchableOpacity>{services.map(v => <View style={s.listCard} key={v.id}><Text style={s.cardTitle}>{v.title}</Text><Text style={s.muted}>{v.duration} دقیقه</Text><View style={s.cardActions}><TouchableOpacity style={s.editButton} onPress={()=>editService(v)}><Text style={s.paymentText}>ویرایش</Text></TouchableOpacity><TouchableOpacity style={s.deleteButton} onPress={()=>deleteService(v)}><Text style={s.deleteText}>حذف</Text></TouchableOpacity></View></View>)}{!services.length && <Empty text="خدمتی ثبت نشده است."/>}</Section>}
       {tab === "appointments" && <Section title="مدیریت نوبت‌ها"><TouchableOpacity style={s.addButton} onPress={() => setModal("appointment")}><Text style={s.addText}>＋ ثبت نوبت جدید</Text></TouchableOpacity>{appointments.map(a => <AppointmentCard key={a.id} item={a} onSms={() => sendReminder(a)} onPayment={()=>openPayment(a)} onEdit={()=>editAppointment(a)} onDelete={()=>deleteAppointment(a)}/>)} {!appointments.length && <Empty text="هنوز نوبتی ثبت نشده است."/>}</Section>}
       {tab === "finance" && <Section title="امور مالی سالن">
@@ -1075,7 +1113,7 @@ export default function App() {
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} keyboardVerticalOffset={0} style={s.modalShade}>
         <View style={[s.modalBox,{flexShrink:1,maxHeight:"85%"}]}><Text style={s.modalTitle}>{modal==="customer" ? (editCustomerId!==null?"ویرایش مشخصات مشتری":"ثبت مشتری جدید") : modal==="service" ? (editServiceId!==null?"ویرایش خدمت":"تعریف نوع خدمات جدید") : modal==="payment" ? "اتمام کار و ثبت دریافتی" : modal==="expense" ? (editExpenseId!==null?"ویرایش هزینه":"ثبت هزینه جدید") : editAppointmentId!==null ? "ویرایش نوبت" : "ثبت نوبت جدید"}</Text>
           <ScrollView style={{flexShrink:1}} contentContainerStyle={{paddingBottom:20}} keyboardShouldPersistTaps="handled">
-            {modal==="customer" && <><Field label="نام مشتری" value={name} onChange={setName} placeholder="نام و نام خانوادگی"/><Field label="شماره موبایل" value={phone} onChange={setPhone} placeholder="09xxxxxxxxx" keyboard="phone-pad"/><Field label="یادداشت (اختیاری)" value={note} onChange={setNote} placeholder="توضیحات"/></>}
+            {modal==="customer" && <><Field label="نام مشتری" value={name} onChange={setName} placeholder="نام و نام خانوادگی"/><Field label="شماره موبایل" value={phone} onChange={setPhone} placeholder="09xxxxxxxxx" keyboard="phone-pad"/><Field label="یادداشت (اختیاری)" value={note} onChange={setNote} placeholder="توضیحات"/><Text style={s.fieldLabel}>پرونده تخصصی زیبایی • تصاویر قبل و بعد</Text><View style={{flexDirection:"row",gap:10,marginBottom:12}}><View style={{flex:1,backgroundColor:"#F1EAF6",borderRadius:14,padding:9,alignItems:"center"}}>{beforePhotoUri?<Image source={{uri:beforePhotoUri}} style={{width:"100%",height:116,borderRadius:10}} resizeMode="cover"/>:<View style={{height:116,width:"100%",borderRadius:10,backgroundColor:"#E5DCEB",alignItems:"center",justifyContent:"center"}}><MaterialIcons name="add-photo-alternate" size={32} color={PURPLE}/><Text style={s.muted}>تصویر قبل</Text></View>}<TouchableOpacity style={[s.editButton,{marginTop:8}]} onPress={()=>pickCustomerPhoto("before")}><Text style={s.paymentText}>{beforePhotoUri?"تغییر تصویر":"افزودن تصویر"}</Text></TouchableOpacity>{!!beforePhotoUri&&<TouchableOpacity onPress={()=>setBeforePhotoUri("")} style={{padding:6}}><Text style={s.deleteText}>حذف تصویر</Text></TouchableOpacity>}</View><View style={{flex:1,backgroundColor:"#F1EAF6",borderRadius:14,padding:9,alignItems:"center"}}>{afterPhotoUri?<Image source={{uri:afterPhotoUri}} style={{width:"100%",height:116,borderRadius:10}} resizeMode="cover"/>:<View style={{height:116,width:"100%",borderRadius:10,backgroundColor:"#E5DCEB",alignItems:"center",justifyContent:"center"}}><MaterialIcons name="add-photo-alternate" size={32} color={PURPLE}/><Text style={s.muted}>تصویر بعد</Text></View>}<TouchableOpacity style={[s.editButton,{marginTop:8}]} onPress={()=>pickCustomerPhoto("after")}><Text style={s.paymentText}>{afterPhotoUri?"تغییر تصویر":"افزودن تصویر"}</Text></TouchableOpacity>{!!afterPhotoUri&&<TouchableOpacity onPress={()=>setAfterPhotoUri("")} style={{padding:6}}><Text style={s.deleteText}>حذف تصویر</Text></TouchableOpacity>}</View></View><Text style={s.hint}>تصاویر در حافظه داخلی برنامه ذخیره می‌شوند و برای مشاهده به اینترنت نیاز ندارند.</Text></>}
             {modal==="service" && <><Field label="نام نوع خدمات" value={serviceTitle} onChange={setServiceTitle} placeholder="مثلاً کوتاهی مو"/><Field label="مدت زمان (دقیقه)" value={duration} onChange={setDuration} placeholder="۶۰" keyboard="numeric"/></>}
             {modal==="expense" && <>
               <Text style={s.fieldLabel}>عنوان هزینه</Text>
