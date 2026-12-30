@@ -580,7 +580,7 @@ export default function App() {
           if(result.canceled||!result.assets?.[0]?.uri) return;
           const root=FileSystem.documentDirectory;
           if(!root) return showAlert("ذخیره‌سازی در دسترس نیست","فضای خصوصی برنامه برای ذخیره تصویر در دسترس نیست.");
-          const folder=root+"customer-files/"; await FileSystem.makeDirectoryAsync(folder,{intermediates:true});
+          const folder=root+"customer-files/"; const folderInfo=await FileSystem.getInfoAsync(folder); if(!folderInfo.exists) await FileSystem.makeDirectoryAsync(folder,{intermediates:true});
           const asset=result.assets[0];
           const extension=(asset.uri.match(/\.([a-zA-Z0-9]+)(?:\?|$)/)?.[1]||"jpg").toLowerCase();
           const destination=folder+"customer-"+profileCustomerId+"-session-"+sessionId+"-"+photoType+"-"+Date.now()+"."+extension;
