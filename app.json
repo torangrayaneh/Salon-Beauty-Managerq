@@ -21,7 +21,15 @@
       "expo-sqlite",
       "expo-secure-store",
       "expo-local-authentication",
-      "expo-notifications"
+      "expo-notifications",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": false,
+          "cameraPermission": "نوبتیک برای ثبت تصاویر قبل و بعد خدمات به دوربین نیاز دارد.",
+          "microphonePermission": false
+        }
+      ]
     ],
     "icon": "./assets/salon-icon.png"
   }
